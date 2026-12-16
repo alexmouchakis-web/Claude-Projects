@@ -121,17 +121,10 @@ nav .nav-reminder{display:flex;align-items:center;gap:12px;padding:10px 12px;bor
 nav .nav-reminder:hover{background:rgba(240,90,30,.22)}
 nav .nav-reminder svg{width:20px;height:20px;flex-shrink:0;color:#F05A1E}
 nav .nav-reminder.active{background:rgba(240,90,30,.28);border-color:#F05A1E}
-nav .nav-reminder.rem-due{background:#F05A1E;border-color:#F05A1E;color:#fff;box-shadow:0 2px 10px rgba(240,90,30,.45)}
-nav .nav-reminder.rem-due svg{color:#fff;opacity:1}
-nav .nav-reminder.rem-over{background:#C8202F;border-color:#C8202F;color:#fff;box-shadow:0 2px 10px rgba(200,32,47,.5)}
-nav .nav-reminder.rem-over svg{color:#fff;opacity:1}
-nav .nav-reminder .rem-text{display:flex;flex-direction:column;line-height:1.2;min-width:0}
-nav .nav-reminder .rem-sub{font-size:.72rem;font-weight:500;opacity:.8;margin-top:2px;white-space:nowrap}
-nav .nav-reminder .rem-due-badge{margin-left:auto;min-width:34px;height:34px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;border-radius:9px;font-size:1.2rem;font-weight:800;background:#fff;color:#C2410C;box-shadow:0 2px 6px rgba(0,0,0,.25)}
-nav .nav-reminder.rem-over .rem-due-badge{color:#C8202F}
-@keyframes bellring{0%,100%{transform:rotate(0)}10%,30%{transform:rotate(14deg)}20%,40%{transform:rotate(-14deg)}50%{transform:rotate(0)}}
-nav .nav-reminder.rem-over svg{animation:bellring 1.6s ease-in-out 2}
-@media(prefers-reduced-motion:reduce){nav .nav-reminder.rem-over svg{animation:none}}
+nav .nav-reminder .rem-text{display:flex;min-width:0}
+nav .nav-reminder .rem-count{margin-left:auto;min-width:24px;height:24px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;border-radius:12px;font-size:.8rem;font-weight:600;border:1px solid rgba(240,90,30,.55);color:var(--nav-active)}
+nav .nav-reminder.rem-due .rem-count,nav .nav-reminder.rem-over .rem-count{background:#F05A1E;border-color:#F05A1E;color:#fff;font-size:.95rem;font-weight:800;min-width:28px;height:28px;border-radius:14px}
+nav .nav-reminder.rem-due,nav .nav-reminder.rem-over{background:rgba(240,90,30,.18);border-color:#F05A1E}
 nav li.nav-gap{height:1px;background:rgba(255,255,255,.1);margin:14px 12px}
 nav .nav-footer{padding:12px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:.75rem}
 nav .nav-footer .online{display:flex;align-items:center;gap:6px;margin-bottom:4px}
@@ -318,9 +311,8 @@ tr:hover td{background:var(--surface-alt)}
   nav .logo{padding:16px 14px;justify-content:center}
   nav li a,nav .nav-reminder{justify-content:center;padding:10px}
   nav .nav-remind{position:relative;padding:10px 8px 0}
-  nav .nav-remind .nav-badge{top:2px;right:2px}
-  nav .nav-reminder .rem-due-badge{height:20px;min-width:20px;font-size:.8rem;border-radius:10px;padding:0 5px}
-  nav .nav-reminder span:not(.nav-badge){display:none}
+  nav .nav-reminder .rem-text{display:none}
+  nav .nav-reminder .rem-count{position:absolute;top:4px;right:6px;min-width:18px!important;height:18px!important;font-size:.7rem!important;padding:0 4px}
   nav .nav-badge{position:absolute;top:4px;right:4px;margin:0}
   nav li{position:relative}
   main{margin-left:64px;padding:16px}
@@ -522,8 +514,8 @@ body.chat-open #chatPanel{transform:none;visibility:visible}
   </div>
   <div class="nav-remind"><a href="#reminders" class="nav-link nav-reminder rem-calm" data-page="reminders" id="reminderLink" title="Reminders">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-    <span class="rem-text"><span class="rem-title">Reminders</span><span class="rem-sub" id="reminderSub"></span></span>
-    <span class="nav-badge rem-due-badge" id="reminderBadge" hidden>0</span>
+    <span class="rem-text">Reminders</span>
+    <span class="rem-count" id="reminderBadge" hidden>0</span>
   </a></div>
   <ul>
     <li><a href="#dashboard" class="nav-link active" data-page="dashboard">
@@ -1373,10 +1365,10 @@ function updateBadges() {
   const open = Object.values(reminders).filter(r => !r.done && r.date);
   const overdue = open.filter(r => r.date < td).length, dueNow = open.filter(r => r.date <= td).length;
   const remBadge = $('reminderBadge'), remLink = $('reminderLink');
-  $('reminderSub').textContent = dueNow ? (overdue ? `${overdue} overdue · ${open.length} open` : `Due today · ${open.length} open`) : (open.length ? `Nothing due · ${open.length} open` : 'Nothing open');
-  if (dueNow > 0) { remBadge.textContent = dueNow; remBadge.hidden = false; remBadge.title = dueNow + ' due today or overdue'; } else remBadge.hidden = true;
-  remLink.classList.toggle('rem-over', overdue > 0);
-  remLink.classList.toggle('rem-due', dueNow > 0 && overdue === 0);
+  const shown = dueNow > 0 ? dueNow : open.length;
+  remBadge.textContent = shown; remBadge.hidden = shown === 0;
+  remLink.classList.toggle('rem-due', dueNow > 0);
+  remLink.classList.toggle('rem-over', false);
   remLink.classList.toggle('rem-calm', dueNow === 0);
   remLink.title = dueNow ? `${dueNow} due today or overdue, ${open.length} open in total` : `Reminders — ${open.length} open, nothing due`;
 }
