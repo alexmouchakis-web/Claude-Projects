@@ -357,8 +357,7 @@ tr:hover td{background:var(--surface-alt)}
 .stock-note{font-size:.72rem;color:var(--ink-3);margin-top:2px}
 .erp-summary{background:var(--surface-alt);border-radius:var(--radius);padding:12px 14px;font-size:.85rem;margin-bottom:8px}
 .erp-unm{font-size:.8rem}.erp-unm td,.erp-unm th{padding:3px 4px}.erp-unm input{padding:5px 7px;font-size:.8rem}
-#plannerView table th,#plannerView table td,#reconView table th,#reconView table td{padding:10px 8px;font-size:.82rem}
-#plannerView .chip{white-space:nowrap}
+#reconView table th,#reconView table td{padding:10px 8px;font-size:.82rem}
 .tile-link{cursor:pointer;transition:transform .12s,box-shadow .12s}
 .tile-link:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(0,0,0,.12)}
 .tile-link:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
@@ -464,6 +463,12 @@ body:has(#floorOverlay:not([hidden])) .toast{bottom:auto;top:16px}
 .so-read{font-size:.88rem;padding:4px 0;overflow-wrap:anywhere}
 .so-read .so-by{font-weight:700}
 @media(max-width:700px){.so-compose{flex-direction:column}.so-compose .btn{align-self:flex-end}}
+.mc-pick{max-width:560px}
+.mc-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0 12px}
+.mc-table td,.mc-table th{vertical-align:top}
+.mc-miss{color:var(--red);white-space:nowrap}
+.mc-all{margin-top:18px}
+.mc-all summary{cursor:pointer;font-weight:600;color:var(--blue);padding:6px 0}
 .pay-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
 .pay-kpi{background:var(--surface-alt);border-radius:var(--radius);padding:12px 14px}
 .pay-kpi .pk-val{font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
@@ -640,9 +645,9 @@ body.chat-open #chatPanel{transform:none;visibility:visible}
 
   <!-- ORDERS -->
   <div class="page" id="page-orders">
-    <div class="page-header"><h1 id="ordersTitle">Material Orders</h1><div class="flex gap-8"><button class="btn btn-secondary" id="plannerBackBtn" onclick="plannerBack()" hidden>← Back to materials</button><button class="btn btn-secondary" id="plannerBtn" onclick="openPlanner()">Reorder Planner</button><button class="btn btn-primary" id="newOrderBtn" onclick="openNewOrder()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> New Material Order</button></div></div>
-    <div class="card" id="ordersMain"><div class="card-body no-pad overflow-x" id="ordersList"></div></div>
-    <div id="plannerView" hidden></div>
+    <div class="page-header"><h1>Material Orders</h1></div>
+    <div class="form-help mb-16" style="margin-top:-12px">Do we have enough in the Warehouse to execute our sales orders? If not, see exactly what is missing.</div>
+    <div id="matCheck"></div>
   </div>
 
   <!-- REMINDERS -->
@@ -1197,7 +1202,6 @@ function logActivity(text) {
 const NAV_OF = { 'project-detail': 'projects' };
 function navigate(page, projectId) {
   closeReconcileView();
-  closePlannerView();
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-link').forEach(a => a.classList.remove('active'));
   const pg = $('page-' + page);
@@ -1257,12 +1261,12 @@ function renderDashboard() {
   const pArr = Object.values(projects);
   const active = pArr.filter(p => p.status === 'active');
   const alerts = generateAlerts();
-  const pendingOrders = Object.values(orders).filter(o => o.status === 'pending').length;
+  const missingMats = matMissingCount();
   const lowStock = Object.entries(stockData).filter(([k, v]) => v.quantity <= (v.minStock || 0)).length;
 
   $('dashKpis').innerHTML = `
     <div class="kpi kpi-blue clickable tile-link" role="button" tabindex="0" onclick="navigate('projects')"><div class="kpi-label">Active Sales Orders</div><div class="kpi-value">${active.length}</div><div class="kpi-sub">${pArr.filter(p => p.status === 'planning').length ? pArr.filter(p => p.status === 'planning').length + ' planning · ' : ''}${pArr.length} total</div></div>
-    <div class="kpi ${pendingOrders > 0 ? 'kpi-amber' : 'kpi-green'} clickable tile-link" role="button" tabindex="0" onclick="navigate('orders')"><div class="kpi-label">Pending Material Orders</div><div class="kpi-value">${pendingOrders}</div><div class="kpi-sub">awaiting delivery</div></div>
+    <div class="kpi ${missingMats > 0 ? 'kpi-red' : 'kpi-green'} clickable tile-link" role="button" tabindex="0" onclick="navigate('orders')"><div class="kpi-label">Materials Missing</div><div class="kpi-value">${missingMats}</div><div class="kpi-sub">for active sales orders</div></div>
     <div class="kpi ${lowStock > 0 ? 'kpi-red' : 'kpi-green'} clickable tile-link" role="button" tabindex="0" onclick="navigate('stock')"><div class="kpi-label">Stock Alerts</div><div class="kpi-value">${lowStock}</div><div class="kpi-sub">below minimum</div></div>
     <div class="kpi ${alerts.length > 0 ? 'kpi-amber' : 'kpi-green'} clickable tile-link" role="button" tabindex="0" onclick="showAllAlerts()"><div class="kpi-label">Active Alerts</div><div class="kpi-value">${alerts.length}</div><div class="kpi-sub">need attention</div></div>`;
 
@@ -1326,15 +1330,8 @@ function generateAlerts() {
       }
     });
   });
-  const toOrder = plannerRows().filter(r => r.suggest > 0);
-  if (toOrder.length) {
-    const late = toOrder.filter(r => r.urgency === 'late').length;
-    alerts.push({ level: late ? 'red' : 'amber', message: `${toOrder.length} material${toOrder.length === 1 ? '' : 's'} to order${late ? ` (${late} late)` : ''} — open the Reorder Planner`, go: "navigate('orders');openPlanner()" });
-  }
-  Object.values(orders).filter(o => o.status === 'pending' && o.expectedDate).forEach(o => {
-    const days = daysDiff(o.expectedDate, now);
-    if (days < 0) alerts.push({ level: 'red', message: `Material order "${o.ref || o.id}" is ${Math.abs(days)} days overdue`, go: "navigate('orders')" });
-  });
+  const nMissing = matMissingCount();
+  if (nMissing) alerts.push({ level: 'amber', message: `${nMissing} material${nMissing === 1 ? ' is' : 's are'} missing in the Warehouse for the active sales orders — open Material Orders`, go: "navigate('orders')" });
   Object.values(projects).filter(p => p.loading && p.loading.ready && p.status !== 'archived').forEach(p => alerts.push({ level: 'blue', message: `📦 Ready for loading: "${p.name}" (${p.loading.ref || 'production completed'})`, go: proj(p.id) }));
   Object.values(projects).filter(p => p.status === 'planning' && Object.values(productionOrders).some(o => o.projectId === p.id && poIsOpen(o))).forEach(p => alerts.push({ level: 'amber', message: `"${p.name}" has production orders but is still in Planning — set it to Active`, go: proj(p.id) }));
   try { const sch = prodSchedule(); Object.values(productionOrders).filter(poIsOpen).forEach(o => { const e = sch[o.id]; if (e && e.late && !poOverdue(o)) alerts.push({ level: 'amber', message: `Production order ${o.ref} (${o.projectName}) is expected to finish ${slotText(e.end, e.end).replace(/^(\S+ ).*$/, '$1')}${hm(e.end)} — after its due date`, go: "navigate('production')" }); }); } catch (e) { console.error(e); }
@@ -2213,7 +2210,7 @@ function renderMaterials(p) {
   }).join('');
   $('tab-materials').innerHTML = `
     <div class="flex justify-between items-center mb-16"><h3>Material Requirements</h3>
-      <div class="flex gap-8">${sampleAI && (p.systems || []).some(s => Array.isArray(s.surfaces)) ? `<button class="btn btn-secondary btn-sm" onclick="document.getElementById('ocFile').click()">Check offer / invoice…</button><input type="file" id="ocFile" accept=".pdf,image/jpeg,image/png,image/webp" hidden onchange="checkOfferFile(this)">` : ''}<button class="btn btn-secondary btn-sm" onclick="navigate('orders');openPlanner('${p.id}')">Open Reorder Planner</button></div></div>
+      <div class="flex gap-8">${sampleAI && (p.systems || []).some(s => Array.isArray(s.surfaces)) ? `<button class="btn btn-secondary btn-sm" onclick="document.getElementById('ocFile').click()">Check offer / invoice…</button><input type="file" id="ocFile" accept=".pdf,image/jpeg,image/png,image/webp" hidden onchange="checkOfferFile(this)">` : ''}<button class="btn btn-secondary btn-sm" onclick="openMatCheck('${p.id}')">Is there enough in the Warehouse?</button></div></div>
     <div class="overflow-x"><table class="tbl-compact"><thead><tr><th>Material</th><th>Pack</th><th>Needed</th><th>In stock</th><th title="Reserved by other active projects">Reserved</th><th title="In stock minus reserved by other active projects">Available</th><th>Delivered</th><th>Left</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -2733,228 +2730,181 @@ function erpAggregate(all, known) {
 
 
 
-// ========== REORDER PLANNER ==========
-let plannerSettings = { lead: 14, includePlanning: false, leads: {} };
-let plannerOpen = false;
-let plannerFilter = 'todo';
-const PLAN_FILTERS = { todo: 'Items to order', late: 'Order now — late', soon: 'Within 7 days', later: 'Later / no date', ok: 'Covered', all: 'All materials' };
-function plannerShown(all) { const f = plannerFilter; return all.filter(r => f === 'all' ? true : f === 'todo' ? r.suggest > 0 : f === 'later' ? (r.urgency === 'planned' || r.urgency === 'nodate') : r.urgency === f); }
-const plannerQty = {};
-
-const addDaysIso = (iso, n) => new Date(new Date(iso + 'T00:00:00Z').getTime() + n * 86400000).toISOString().slice(0, 10);
+// ========== MATERIAL ORDERS: is there enough in the Warehouse? ==========
+let plannerSettings = { lead: 14, includePlanning: false, leads: {} }; // supplier lead time (days): used by the job check
 
 function nextOrderRef(prefix, pool) {
   const y = new Date().getFullYear();
   const re = new RegExp('^' + prefix + '-' + y + '-(\\d+)$');
-  const max = Object.values(pool || orders).reduce((m, o) => { const x = re.exec(o.ref || ''); return x ? Math.max(m, +x[1]) : m; }, 0);
+  const max = Object.values(pool || {}).reduce((m, o) => { const x = re.exec(o.ref || ''); return x ? Math.max(m, +x[1]) : m; }, 0);
   return `${prefix}-${y}-${String(max + 1).padStart(3, '0')}`;
 }
 
-function materialNeedDate(p, key) {
-  let best = '';
-  (p.phases || []).forEach(ph => {
-    if (ph.status === 'completed' || !ph.targetDate) return;
-    if (getPhaseMaterials(p.systems || [], ph).some(m => m.name + '|' + m.pkg === key) && (!best || ph.targetDate < best)) best = ph.targetDate;
-  });
-  return best || p.deadline || '';
+let mcSel = 'all'; // 'all' = every active sales order together, or the id of one sales order
+
+// what the chosen sales order(s) still need, against what the Warehouse holds
+// (a single order only gets what the other active orders have not already reserved)
+function matCheck(sel) {
+  const one = sel !== 'all' && projects[sel] ? projects[sel] : null;
+  const list = one ? [one] : Object.values(projects).filter(p => p.status === 'active');
+  const need = {};
+  list.forEach(p => Object.entries(remainingDemandOf(p)).forEach(([k, q]) => { const r = need[k] || (need[k] = { key: k, need: 0, by: [] }); r.need += q; r.by.push(p.name); }));
+  const reserved = one ? reservedForOthers(one.id) : {};
+  const rows = Object.values(need).map(r => {
+    const [name, pkg] = r.key.split('|'), stock = (stockData[r.key] || {}).quantity || 0, res = reserved[r.key] || 0, avail = Math.max(0, stock - res);
+    return { ...r, name, pkg, stock, reserved: res, avail, missing: Math.max(0, r.need - avail), how: prodDef(name).make ? 'Produce' : 'Buy' };
+  }).sort((a, b) => ((b.missing > 0) - (a.missing > 0)) || ((a.how === 'Buy' ? 0 : 1) - (b.how === 'Buy' ? 0 : 1)) || a.name.localeCompare(b.name) || a.pkg.localeCompare(b.pkg));
+  return { one, list, rows, missing: rows.filter(r => r.missing > 0) };
+}
+const mcTitle = c => c.one ? c.one.name : `All active sales orders (${c.list.length})`;
+
+function renderOrders() {
+  const box = $('matCheck');
+  if (!box) return;
+  const act = Object.values(projects).filter(p => p.status === 'active').sort((a, b) => a.name.localeCompare(b.name));
+  const plan = Object.values(projects).filter(p => p.status === 'planning').sort((a, b) => a.name.localeCompare(b.name));
+  if (mcSel !== 'all' && !projects[mcSel]) mcSel = 'all';
+  if (!act.length && !plan.length) { box.innerHTML = '<div class="card"><div class="card-body"><div class="empty-state"><p>No sales orders yet. Create a sales order, then come back to check the materials.</p></div></div></div>'; return; }
+  const c = matCheck(mcSel);
+  const opt = p => `<option value="${p.id}" ${mcSel === p.id ? 'selected' : ''}>${escAttr(p.name)}</option>`;
+  const picker = `<div class="form-row mc-pick"><label for="mcSel">Check the Warehouse for</label><select id="mcSel" onchange="mcSel=this.value;renderOrders()">
+      <option value="all" ${mcSel === 'all' ? 'selected' : ''}>All active sales orders together (${act.length})</option>
+      ${act.length ? `<optgroup label="One active sales order">${act.map(opt).join('')}</optgroup>` : ''}
+      ${plan.length ? `<optgroup label="Planning — not confirmed yet">${plan.map(opt).join('')}</optgroup>` : ''}</select></div>`;
+  let verdict, detail = '';
+  const packs = c.rows.reduce((t, r) => t + r.need, 0);
+  if (!c.rows.length) {
+    verdict = `<div class="fs-verdict ok"><div class="fs-big">Nothing to check</div><div>${c.one ? 'This sales order has no materials left to deliver.' : 'The active sales orders have no materials left to deliver.'}</div></div>`;
+  } else if (!c.missing.length) {
+    verdict = `<div class="fs-verdict ok"><div class="fs-big">✓ Yes — the Warehouse has enough</div><div>All ${c.rows.length} materials (${packs} packs) for <strong>${escAttr(mcTitle(c))}</strong> are in the Warehouse.</div></div>`;
+  } else {
+    const buy = c.missing.filter(r => r.how === 'Buy').length, mk = c.missing.length - buy;
+    verdict = `<div class="fs-verdict no"><div class="fs-big">✗ Not enough — ${c.missing.length} material${c.missing.length === 1 ? ' is' : 's are'} missing</div>
+      <div>For <strong>${escAttr(mcTitle(c))}</strong>: ${[buy ? buy + ' to buy' : '', mk ? mk + ' to produce in-house' : ''].filter(Boolean).join(' · ')}.</div></div>`;
+    const showFor = !c.one;
+    detail = `<div class="mc-actions"><button class="btn btn-primary" onclick="mcExcel()">Download Excel</button><button class="btn btn-secondary" onclick="mcPdf()">Download PDF</button><span class="text-sm text-muted">List of the missing materials only</span></div>
+      <div class="overflow-x"><table class="mc-table"><thead><tr><th>Material</th><th>Pack</th><th>Needed</th><th>In Warehouse</th><th>Missing</th><th></th>${showFor ? '<th>Needed for</th>' : ''}</tr></thead><tbody>
+      ${c.missing.map(r => `<tr><td><strong>${escAttr(r.name)}</strong></td><td>${escAttr(r.pkg)}</td><td>${r.need}</td><td>${r.avail}${r.reserved ? `<div class="text-sm text-muted">${r.stock} in stock, ${r.reserved} reserved for other orders</div>` : ''}</td><td><strong class="mc-miss">${r.missing} × ${escAttr(r.pkg)}</strong></td><td><span class="chip ${r.how === 'Buy' ? 'chip-amber' : 'chip-blue'}">${r.how}</span></td>${showFor ? `<td class="text-sm">${escAttr(r.by.join(', '))}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  }
+  const allRows = c.rows.length ? `<details class="mc-all"><summary>See all ${c.rows.length} materials that were checked</summary><div class="overflow-x"><table class="mc-table"><thead><tr><th>Material</th><th>Pack</th><th>Needed</th><th>In Warehouse</th><th>Result</th></tr></thead><tbody>
+      ${c.rows.map(r => `<tr><td>${escAttr(r.name)}</td><td>${escAttr(r.pkg)}</td><td>${r.need}</td><td>${r.avail}</td><td>${r.missing ? `<span class="chip chip-red">${r.missing} missing</span>` : '<span class="chip chip-green">OK</span>'}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+  box.innerHTML = `<div class="card"><div class="card-body">${picker}<div class="mt-16">${verdict}</div>${detail}${allRows}
+    <div class="form-help mt-16">Counts what each sales order still has to receive (not yet delivered) against the stock in the Warehouse. Stock already promised to other active sales orders is not counted as available.</div></div></div>`;
 }
 
-function plannerRows() {
-  const statuses = plannerSettings.includePlanning ? ['active', 'planning'] : ['active'];
-  const demand = {};
-  Object.values(projects).filter(p => statuses.includes(p.status)).forEach(p => {
-    const delivered = {};
-    Object.values(deliveries).filter(d => d.projectId === p.id).forEach(d => (d.items || []).forEach(i => { delivered[i.material] = (delivered[i.material] || 0) + (Number(i.quantity) || 0); }));
-    getAllMaterials(p.systems || []).forEach(m => {
-      const key = m.name + '|' + m.pkg;
-      const rem = Math.max(0, m.totalUnits - (delivered[key] || 0));
-      if (!rem) return;
-      const by = materialNeedDate(p, key);
-      const d = demand[key] || (demand[key] = { total: 0, needBy: '', projects: [] });
-      d.total += rem;
-      d.projects.push({ project: p.name, units: rem, by });
-      if (by && (!d.needBy || by < d.needBy)) d.needBy = by;
+// open the check for one sales order (from its Materials tab)
+function openMatCheck(projectId) { mcSel = projectId || 'all'; navigate('orders'); }
+
+// ---- the list of missing materials: Excel and PDF ----
+async function mcSave(filename, blob) {
+  if (downloads) {
+    try { await downloads.save({ filename, data: blob }); toast('Saved'); return; }
+    catch (e) { if (e && e.code === 'declined') return; }
+  }
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Download started');
+  } catch (e) { toast('Download failed: ' + (e.message || e), 'error'); }
+}
+function mcFileName(c, ext) {
+  const slug = (c.one ? c.one.name : 'all-active').normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 40) || 'sales-orders';
+  return `missing-materials-${slug}-${new Date().toISOString().slice(0, 10)}.${ext}`;
+}
+const mcTable = c => c.missing.map(r => [r.name, r.pkg, r.need, r.avail, r.missing, r.how].concat(c.one ? [] : [r.by.join(', ')]));
+const mcHead = c => ['Material', 'Pack', 'Needed', 'In Warehouse', 'Missing', 'Buy / Produce'].concat(c.one ? [] : ['Needed for']);
+
+async function mcExcel() {
+  const c = matCheck(mcSel);
+  if (!c.missing.length) return;
+  try {
+    await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', () => window.XLSX);
+    const ws = XLSX.utils.aoa_to_sheet([['Cement Plus — Missing materials'], ['For', mcTitle(c)], ['Date', new Date().toLocaleDateString('en-GB')], [], mcHead(c), ...mcTable(c)]);
+    ws['!cols'] = [{ wch: 40 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 14 }, { wch: 40 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Missing materials');
+    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    await mcSave(mcFileName(c, 'xlsx'), new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  } catch (e) { toast('Could not create the Excel file: ' + (e.message || e), 'error'); }
+}
+
+// PDF without any library: the list is drawn on A4 canvases (so Greek names print correctly) and wrapped into a PDF
+function mcPdfBytes(pages) {
+  const enc = new TextEncoder(), chunks = [], offs = [];
+  let len = 0;
+  const put = d => { const u = typeof d === 'string' ? enc.encode(d) : d; chunks.push(u); len += u.length; };
+  const obj = (n, head, stream) => { offs[n] = len; put(`${n} 0 obj\n${head}\n`); if (stream) { put('stream\n'); put(stream); put('\nendstream\n'); } put('endobj\n'); };
+  put('%PDF-1.4\n'); put(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] >>`);
+  pages.forEach((pg, i) => {
+    const content = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+    obj(3 + 3 * i, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${5 + 3 * i} 0 R >> >> /Contents ${4 + 3 * i} 0 R >>`);
+    obj(4 + 3 * i, `<< /Length ${content.length} >>`, content);
+    obj(5 + 3 * i, `<< /Type /XObject /Subtype /Image /Width ${pg.w} /Height ${pg.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${pg.bytes.length} >>`, pg.bytes);
+  });
+  const n = 3 + 3 * pages.length, xref = len;
+  put(`xref\n0 ${n}\n0000000000 65535 f \n`);
+  for (let k = 1; k < n; k++) put(String(offs[k]).padStart(10, '0') + ' 00000 n \n');
+  put(`trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const out = new Uint8Array(len);
+  let o = 0; chunks.forEach(u => { out.set(u, o); o += u.length; });
+  return out;
+}
+function mcPdfPages(c) {
+  const W = 1240, H = 1754, M = 80, RH = 46, font = 'system-ui, -apple-system, "Segoe UI", Arial, sans-serif';
+  const head = ['Material', 'Pack', 'Need', 'In stock', 'Missing', 'Action'].concat(c.one ? [] : ['Needed for']), data = mcTable(c);
+  const fr = c.one ? [0.34, 0.08, 0.11, 0.16, 0.15, 0.16] : [0.31, 0.065, 0.07, 0.10, 0.115, 0.115, 0.225];
+  const colW = fr.map(f => f * (W - 2 * M));
+  const perFirst = Math.floor((H - 330 - M) / RH), perNext = Math.floor((H - 2 * M - 60) / RH);
+  const pagesRows = [data.slice(0, perFirst)];
+  for (let i = perFirst; i < data.length; i += perNext) pagesRows.push(data.slice(i, i + perNext));
+  return pagesRows.map((rows, pi) => {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    const fit = (t, w) => { t = String(t); if (g.measureText(t).width <= w) return t; while (t.length > 1 && g.measureText(t + '…').width > w) t = t.slice(0, -1); return t + '…'; };
+    let y = M;
+    if (pi === 0) {
+      g.fillStyle = '#7A1F26'; g.font = `700 44px ${font}`; g.textBaseline = 'alphabetic'; g.fillText('Missing materials', M, y + 40);
+      g.fillStyle = '#222'; g.font = `500 26px ${font}`; g.fillText(fit('For: ' + mcTitle(c), W - 2 * M), M, y + 92);
+      g.fillStyle = '#666'; g.font = `400 22px ${font}`; g.fillText('Cement Plus · ' + new Date().toLocaleDateString('en-GB') + ' · ' + c.missing.length + ' material' + (c.missing.length === 1 ? '' : 's'), M, y + 130);
+      y += 190;
+    }
+    g.fillStyle = '#7A1F26'; g.fillRect(M, y, W - 2 * M, RH);
+    g.fillStyle = '#fff'; g.font = `700 19px ${font}`;
+    let x = M;
+    head.forEach((h, k) => { g.fillText(fit(h, colW[k] - 16), x + 10, y + 31); x += colW[k]; });
+    y += RH;
+    rows.forEach((r, ri) => {
+      if (ri % 2) { g.fillStyle = '#F6F1EA'; g.fillRect(M, y, W - 2 * M, RH); }
+      g.fillStyle = '#222'; x = M;
+      r.forEach((v, k) => { g.font = `${k === 0 || k === 4 ? 700 : 400} 20px ${font}`; g.fillText(fit(k === 4 ? v + ' × ' + r[1] : v, colW[k] - 16), x + 10, y + 31); x += colW[k]; });
+      y += RH;
     });
+    g.strokeStyle = '#D8CFC2'; g.lineWidth = 2; g.strokeRect(M, y - rows.length * RH - RH, W - 2 * M, (rows.length + 1) * RH);
+    g.fillStyle = '#888'; g.font = `400 20px ${font}`; g.fillText(`Cement Plus Daily · page ${pi + 1} of ${pagesRows.length}`, M, H - 40);
+    const b64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1], bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+    return { w: W, h: H, bytes };
   });
-  const incoming = {}, drafts = {};
-  Object.values(orders).forEach(o => {
-    const bucket = o.status === 'ordered' ? incoming : o.status === 'pending' ? drafts : null;
-    if (!bucket) return;
-    (o.items || []).forEach(i => {
-      const b = bucket[i.material] || (bucket[i.material] = { units: 0, orders: 0 });
-      b.units += Number(i.quantity) || 0; b.orders++;
-    });
-  });
-  const keys = new Set([...Object.keys(stockData), ...Object.keys(demand), ...Object.keys(incoming)]);
-  const t = today(), soon = addDaysIso(t, 7);
-  return [...keys].map(key => {
-    const [name, pkg] = key.split('|');
-    const st = stockData[key] || {};
-    const stock = st.quantity || 0, min = st.minStock || 0;
-    const dem = demand[key]?.total || 0, inc = incoming[key]?.units || 0, dr = drafts[key] || { units: 0, orders: 0 };
-    const needBy = demand[key]?.needBy || '';
-    const lead = plannerSettings.leads[key] != null ? plannerSettings.leads[key] : plannerSettings.lead;
-    const orderBy = needBy ? addDaysIso(needBy, -lead) : '';
-    const suggest = Math.max(0, dem + min - stock - inc);
-    let urgency = 'ok';
-    if (suggest > 0) urgency = orderBy ? (orderBy < t ? 'late' : orderBy <= soon ? 'soon' : 'planned') : 'nodate';
-    return { key, name, pkg, stock, min, demand: dem, incoming: inc, draftUnits: dr.units, draftOrders: dr.orders, needBy, lead, orderBy, suggest, urgency, projects: demand[key]?.projects || [] };
-  }).filter(r => r.stock || r.min || r.demand || r.incoming)
-    .sort((a, b) => ({ late: 0, soon: 1, nodate: 2, planned: 3, ok: 4 }[a.urgency] - { late: 0, soon: 1, nodate: 2, planned: 3, ok: 4 }[b.urgency]) || (a.orderBy || '9').localeCompare(b.orderBy || '9') || a.name.localeCompare(b.name));
+}
+async function mcPdf() {
+  const c = matCheck(mcSel);
+  if (!c.missing.length) return;
+  try { await mcSave(mcFileName(c, 'pdf'), new Blob([mcPdfBytes(mcPdfPages(c))], { type: 'application/pdf' })); }
+  catch (e) { toast('Could not create the PDF: ' + (e.message || e), 'error'); }
 }
 
-const PLAN_STATUS = { late: ['chip-red', 'Order now — late'], soon: ['chip-amber', 'Order within 7 days'], planned: ['chip-blue', 'Planned'], nodate: ['chip-gray', 'No needed-by date'], ok: ['chip-green', 'Covered'] };
-const planQty = r => plannerQty[r.key] != null ? plannerQty[r.key] : r.suggest;
-
-function applyPlannerVisibility() {
-  if (!$('plannerView')) return;
-  $('ordersMain').hidden = plannerOpen;
-  $('plannerView').hidden = !plannerOpen;
-  $('ordersTitle').textContent = plannerOpen ? 'Reorder Planner' : 'Material Orders';
-  $('plannerBackBtn').hidden = !plannerOpen;
-  $('plannerBtn').hidden = plannerOpen;
-  $('newOrderBtn').hidden = plannerOpen;
-}
-let plannerFrom = '';
-function openPlanner(fromProjectId) { plannerFrom = typeof fromProjectId === 'string' ? fromProjectId : ''; plannerOpen = true; applyPlannerVisibility(); renderPlanner(); }
-// back to the project's Materials tab when the planner was opened from there, otherwise to the Stock (materials) page
-function plannerBack() {
-  const pid = plannerFrom;
-  closePlannerView();
-  plannerFrom = '';
-  if (pid && projects[pid]) { navigate('project-detail', pid); goTab('materials'); } else navigate('stock');
-}
-function closePlannerView() { plannerOpen = false; applyPlannerVisibility(); }
-
-function savePlannerSettings() {
-  if (!db) return;
-  try { const r = db.doc('settings/planner').set(JSON.parse(JSON.stringify(plannerSettings))); if (r && r.catch) r.catch(() => {}); } catch (e) {}
-}
-function plannerSetDefaultLead(v) { plannerSettings.lead = Math.max(0, parseInt(v) || 0); savePlannerSettings(); renderPlanner(); }
-function plannerSetInclude(v) { plannerSettings.includePlanning = !!v; savePlannerSettings(); renderPlanner(); }
-function plannerSetLead(key, v) {
-  if (v === '' || v == null) delete plannerSettings.leads[key]; else plannerSettings.leads[key] = Math.max(0, parseInt(v) || 0);
-  savePlannerSettings(); renderPlanner();
-}
-function plannerQtyChange(el) { plannerQty[el.dataset.key] = Math.max(0, parseInt(el.value) || 0); }
-
-function renderPlanner() {
-  const el = $('plannerView');
-  if (!el) return;
-  const all = plannerRows();
-  const todo = all.filter(r => r.suggest > 0);
-  const cnt = u => all.filter(r => r.urgency === u).length;
-  const totalPacks = todo.reduce((s, r) => s + planQty(r), 0);
-  const shown = plannerShown(all);
-  const fmt = d => d ? fmtDate(d) : '—';
-  const rows = shown.map(r => {
-    const [cls, label] = PLAN_STATUS[r.urgency];
-    const why = r.projects.map(p => `${p.project}: ${p.units}${p.by ? ' by ' + fmtDate(p.by) : ''}`).join('\n');
-    return `<tr>
-      <td>${r.suggest > 0 ? `<input type="checkbox" class="list-check chk-plan" value="${escAttr(r.key)}" onchange="updateBatchBar('chk-plan','batchPlan');updateToggleLabel('chk-plan','togPlan')">` : ''}</td>
-      <td><strong>${escAttr(r.name)}</strong></td><td>${escAttr(r.pkg)}</td>
-      <td>${r.stock}</td><td>${r.min}</td>
-      <td title="${escAttr(why)}" style="cursor:${why ? 'help' : 'default'}">${r.demand}</td>
-      <td>${r.incoming || '—'}</td>
-      <td>${r.draftUnits ? `<span class="chip chip-gray" title="${r.draftOrders} draft order(s) not yet placed">${r.draftUnits} draft</span>` : '—'}</td>
-      <td style="white-space:nowrap">${fmt(r.needBy)}</td>
-      <td><input type="number" min="0" value="${plannerSettings.leads[r.key] != null ? plannerSettings.leads[r.key] : ''}" placeholder="${plannerSettings.lead}" style="width:64px;padding:5px 7px;font-size:.8rem" onchange="plannerSetLead(${JSON.stringify(r.key).replace(/"/g, '&quot;')},this.value)"></td>
-      <td style="white-space:nowrap">${fmt(r.orderBy)}</td>
-      <td>${r.suggest > 0 ? `<input type="number" class="plan-qty" data-key="${escAttr(r.key)}" min="0" value="${planQty(r)}" style="width:72px;padding:5px 7px;font-size:.8rem;font-weight:600" onchange="plannerQtyChange(this)">` : '—'}</td>
-      <td style="white-space:nowrap"><span class="chip ${cls}">${label}</span></td></tr>`;
-  }).join('');
-  el.innerHTML = `
-    <div class="card mb-16"><div class="card-body">
-      <div class="text-sm text-muted mb-8">For each material: <strong>suggested order = remaining demand of active projects + minimum stock − stock − already ordered</strong>. "Order by" = needed-by date − lead time. Needed-by is the earliest phase target date that uses the material, otherwise the project deadline. Hover the demand number to see which projects need it.</div>
-      <div class="flex items-center gap-8" style="flex-wrap:wrap">
-        <label style="margin:0;text-transform:none;letter-spacing:0;font-size:.85rem;display:flex;align-items:center;gap:6px">Default lead time <input type="number" min="0" value="${plannerSettings.lead}" style="width:70px" onchange="plannerSetDefaultLead(this.value)"> days</label>
-        <label style="margin:0;text-transform:none;letter-spacing:0;font-size:.85rem;display:flex;align-items:center;gap:6px"><input type="checkbox" class="list-check" ${plannerSettings.includePlanning ? 'checked' : ''} onchange="plannerSetInclude(this.checked)"> Include projects in "planning"</label>
-        <span style="flex:1"></span>
-        <button class="btn btn-secondary btn-sm" onclick="plannerExport()">Export CSV</button>
-        <button class="btn btn-primary btn-sm" onclick="plannerOrderUrgent()">Order all late + soon</button>
-      </div>
-    </div></div>
-    <div class="pay-kpis">
-      <div class="pay-kpi tile-link ${plannerFilter === 'late' ? 'active' : ''}" role="button" tabindex="0" onclick="plannerFilter='late';renderPlanner()"><div class="pk-val" style="color:var(--red)">${cnt('late')}</div><div class="pk-label">Order now — late</div></div>
-      <div class="pay-kpi tile-link ${plannerFilter === 'soon' ? 'active' : ''}" role="button" tabindex="0" onclick="plannerFilter='soon';renderPlanner()"><div class="pk-val" style="color:var(--amber)">${cnt('soon')}</div><div class="pk-label">Within 7 days</div></div>
-      <div class="pay-kpi tile-link ${plannerFilter === 'later' ? 'active' : ''}" role="button" tabindex="0" onclick="plannerFilter='later';renderPlanner()"><div class="pk-val">${cnt('planned') + cnt('nodate')}</div><div class="pk-label">Later / no date</div></div>
-      <div class="pay-kpi tile-link ${plannerFilter === 'ok' ? 'active' : ''}" role="button" tabindex="0" onclick="plannerFilter='ok';renderPlanner()"><div class="pk-val" style="color:var(--green)">${cnt('ok')}</div><div class="pk-label">Covered</div></div>
-      <div class="pay-kpi tile-link ${plannerFilter === 'todo' ? 'active' : ''}" role="button" tabindex="0" onclick="plannerFilter='todo';renderPlanner()"><div class="pk-val">${totalPacks}</div><div class="pk-label">Packs to order</div></div>
-    </div>
-    <div class="card"><div class="card-body no-pad overflow-x">
-      <div class="flex items-center gap-8" style="padding:12px 16px;flex-wrap:wrap">
-        <label style="display:flex;align-items:center;gap:6px;margin:0;text-transform:none;letter-spacing:0;font-size:.85rem"><input type="checkbox" class="list-check" ${plannerFilter === 'todo' ? 'checked' : ''} onchange="plannerFilter=this.checked?'todo':'all';renderPlanner()"> Only items to order (${todo.length})</label>
-        ${plannerFilter !== 'todo' && plannerFilter !== 'all' ? `<span class="chip chip-blue">Showing: ${PLAN_FILTERS[plannerFilter]}</span>` : ''}
-        ${todo.length ? `<button class="select-toggle" id="togPlan" onclick="selectAllToggle('chk-plan','batchPlan','togPlan')">Select All</button>` : ''}
-      </div>
-      <div style="padding:0 16px">${batchBar('batchPlan')}</div>
-      ${shown.length ? `<table><thead><tr><th style="width:36px">${todo.length ? `<input type="checkbox" class="list-check" onchange="toggleAll('chk-plan',this);updateToggleLabel('chk-plan','togPlan')">` : ''}</th><th>Material</th><th>Pack</th><th>Stock</th><th>Min</th><th>Demand</th><th>Ordered</th><th>Drafts</th><th>Needed by</th><th>Lead (d)</th><th>Order by</th><th>Suggest</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`
-        : `<div class="empty-state" style="padding:32px"><p>${all.length ? 'Everything is covered — nothing to order.' : 'No stock or project demand yet.'}</p></div>`}
-    </div></div>
-    <div class="form-help mt-8">"Drafts" are pending orders not yet placed with a supplier; they are not counted as incoming, so check them before creating another order.</div>`;
-}
-
-function plannerKeysFor(keys) { return plannerRows().filter(r => keys.includes(r.key) && planQty(r) > 0); }
-
-function batchPlannerOrder() { openPlannerOrder(selIds('chk-plan')); }
-function plannerOrderUrgent() {
-  const keys = plannerRows().filter(r => r.urgency === 'late' || r.urgency === 'soon').map(r => r.key);
-  if (!keys.length) { toast('Nothing is late or due within 7 days', 'warn'); return; }
-  openPlannerOrder(keys);
-}
-
-function openPlannerOrder(keys) {
-  const rows = plannerKeysFor(keys);
-  if (!rows.length) { toast('Select items with a quantity to order', 'warn'); return; }
-  const dr = rows.filter(r => r.draftOrders > 0).length;
-  openModal(`Create Order — ${rows.length} item${rows.length === 1 ? '' : 's'}`, `
-    ${dr ? `<div class="chat-err text-sm mb-8">${dr} of these already ${dr === 1 ? 'has' : 'have'} a draft order. Delete the old draft if this replaces it.</div>` : ''}
-    <div class="overflow-x"><table><thead><tr><th>Material</th><th>Pack</th><th>Packs</th></tr></thead><tbody>${rows.map(r => `<tr><td>${escAttr(r.name)}</td><td>${escAttr(r.pkg)}</td><td>${planQty(r)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="form-grid mt-16"><div class="form-row"><label>Expected delivery (optional)</label><input type="date" id="poExpected"></div>
-    <div class="form-row"><label>Supplier / notes</label><input type="text" id="poNotes" placeholder="e.g., Supplier, reference"></div></div>`,
-    `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="createPlannerOrder(${JSON.stringify(rows.map(r => r.key)).replace(/"/g, '&quot;')})">Create Order</button>`);
-}
-
-function createPlannerOrder(keys) {
-  const rows = plannerKeysFor(keys);
-  if (!rows.length) return;
-  const id = 'ord_' + uid();
-  const order = {
-    id, ref: nextOrderRef('ORD'), projectId: '', projectName: 'Reorder planner', status: 'pending',
-    items: rows.map(r => ({ material: r.key, name: r.name, pkg: r.pkg, quantity: planQty(r) })),
-    createdAt: new Date().toISOString(), createdBy: currentUser,
-    expectedDate: $('poExpected')?.value || '',
-    notes: ($('poNotes')?.value?.trim() ? $('poNotes').value.trim() + ' — ' : '') + 'Created from Reorder Planner'
-  };
-  orders[id] = order;
-  if (db) db.doc('orders/' + id).set(order);
-  rows.forEach(r => { delete plannerQty[r.key]; });
-  logActivity(`created order ${order.ref} from reorder planner (${rows.length} items)`);
-  closeModal();
-  toast(`Order ${order.ref} created with ${rows.length} items`);
-  renderPlanner();
-}
-
-function plannerExport() {
-  const rows = plannerShown(plannerRows());
-  saveCsv('reorder-plan.csv', [['Material', 'Pack', 'Stock', 'Min', 'Demand', 'Ordered', 'Drafts', 'Needed by', 'Lead days', 'Order by', 'Suggested packs', 'Status']]
-    .concat(rows.map(r => [r.name, r.pkg, r.stock, r.min, r.demand, r.incoming, r.draftUnits, r.needBy, r.lead, r.orderBy, planQty(r), PLAN_STATUS[r.urgency][1]])));
-}
-
-function batchPlannerExport() {
-  const sel = selIds('chk-plan');
-  saveCsv('reorder-plan.csv', [['Material', 'Pack', 'Stock', 'Demand', 'Order by', 'Suggested packs']]
-    .concat(plannerRows().filter(r => sel.includes(r.key)).map(r => [r.name, r.pkg, r.stock, r.demand, r.orderBy, planQty(r)])));
-}
-
-function toolReorderPlan() {
-  chatStatus('Reading reorder plan…');
-  const rows = plannerRows(), todo = rows.filter(r => r.suggest > 0);
-  return {
-    unit: 'packs', default_lead_days: plannerSettings.lead, includes_planning_projects: plannerSettings.includePlanning,
-    counts: { late: rows.filter(r => r.urgency === 'late').length, soon: rows.filter(r => r.urgency === 'soon').length, later_or_no_date: rows.filter(r => r.urgency === 'planned' || r.urgency === 'nodate').length, covered: rows.filter(r => r.urgency === 'ok').length },
-    to_order: todo.slice(0, 60).map(r => ({ material: r.name, pack: r.pkg, stock: r.stock, min: r.min, demand: r.demand, ordered: r.incoming, draft_units: r.draftUnits, needed_by: r.needBy || null, order_by: r.orderBy || null, suggest: r.suggest, status: PLAN_STATUS[r.urgency][1], for_projects: r.projects.map(p => p.project).join(', ') }))
-  };
+// for the dashboard and the AI helper
+const matMissingCount = () => matCheck('all').missing.length;
+function toolMaterialCheck(a) {
+  chatStatus('Checking the Warehouse…');
+  const id = a && a.project ? (Object.values(projects).find(p => chatMatch(p.name, a.project)) || {}).id : null;
+  const c = matCheck(id || 'all');
+  return { checked_for: mcTitle(c), enough: c.rows.length > 0 && !c.missing.length, materials_checked: c.rows.length, missing: c.missing.map(r => ({ material: r.name, pack: r.pkg, needed_packs: r.need, available_packs: r.avail, missing_packs: r.missing, action: r.how, needed_for: r.by })) };
 }
 
 // ========== RECONCILE WITH ERP ==========
@@ -3181,190 +3131,6 @@ function toolErpReconciliation() {
     differences: diffs.slice(0, 60).map(r => ({ material: r.name, pack: r.pkg, app: r.app, erp: r.erp, diff_erp_minus_app: r.diff, last_delivery: r.lastDel || null, last_received: r.lastRec || null })),
     unmatched_erp_lines: (recon.unmatched || []).length
   };
-}
-
-// ========== ORDERS ==========
-function renderOrders() {
-  if (plannerOpen) renderPlanner();
-  const ordArr = Object.values(orders).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-  if (ordArr.length === 0) {
-    $('ordersList').innerHTML = '<div class="empty-state" style="padding:48px"><p>No material orders yet. They are generated automatically from the material needs of your sales orders.</p></div>';
-    return;
-  }
-  const statusChip = s => ({ pending: 'chip-amber', ordered: 'chip-blue', received: 'chip-green', cancelled: 'chip-gray' }[s] || 'chip-gray');
-  let rows = ordArr.map(o => {
-    const itemCount = (o.items || []).reduce((s, i) => s + (i.quantity || 0), 0);
-    return `<tr>
-      <td><input type="checkbox" class="list-check chk-ord" value="${o.id}" onchange="updateBatchBar('chk-ord','batchOrd');updateToggleLabel('chk-ord','togOrd')"></td>
-      <td><strong>${o.ref || o.id}</strong></td>
-      <td>${o.projectName || '—'}</td>
-      <td><span class="chip ${statusChip(o.status)}">${o.status}</span></td>
-      <td>${itemCount} packs</td>
-      <td>${fmtDate(o.createdAt)}</td>
-      <td>${fmtDate(o.expectedDate)}</td>
-      <td>
-        ${o.status === 'pending' ? `<button class="btn btn-secondary btn-sm" onclick="markOrdered('${o.id}')">Mark Ordered</button>` : ''}
-        ${o.status === 'ordered' ? `<button class="btn btn-primary btn-sm" onclick="receiveOrder('${o.id}')">Receive</button>` : ''}
-        <button class="btn btn-secondary btn-sm" onclick="viewOrder('${o.id}')">View</button>
-        ${o.status === 'pending' ? `<button class="btn btn-secondary btn-sm" onclick="editOrder('${o.id}')">Edit</button>` : ''}
-        ${o.status !== 'received' ? `<button class="remove-btn" onclick="deleteOrder('${o.id}')" title="Delete order">✕</button>` : ''}
-      </td>
-    </tr>`;
-  }).join('');
-  $('ordersList').innerHTML = `<div class="flex items-center gap-8 mb-8"><button class="select-toggle" id="togOrd" onclick="selectAllToggle('chk-ord','batchOrd','togOrd')">Select All</button></div>
-    ${batchBar('batchOrd')}
-    <table><thead><tr><th style="width:36px"><input type="checkbox" class="list-check" onchange="toggleAll('chk-ord',this);updateToggleLabel('chk-ord','togOrd')"></th><th>Reference</th><th>Project</th><th>Status</th><th>Items</th><th>Created</th><th>Expected</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-
-function openNewOrder() {
-  const allMats = new Set();
-  catalogKeys().forEach(k => allMats.add(k));
-  Object.keys(stockData).forEach(k => allMats.add(k));
-  const sorted = [...allMats].sort();
-  const rows = sorted.map(key => {
-    const [name, pkg] = key.split('|');
-    return `<div class="form-grid" style="grid-template-columns:2fr 1fr;align-items:end;margin-bottom:6px"><div class="text-sm"><strong>${name}</strong> (${pkg})</div><div><input type="number" class="order-qty" data-mat="${key}" value="0" min="0"></div></div>`;
-  }).join('');
-  const projOpts = Object.values(projects).map(p => `<option value="${p.id}">${p.name}</option>`).join('');
-  openModal('New Material Order', `
-    <div class="form-grid"><div class="form-row"><label>Order Reference</label><input type="text" id="ordRef" value="ORD-${new Date().getFullYear()}-${String(Object.keys(orders).length + 1).padStart(3, '0')}"></div>
-    <div class="form-row"><label>Related Project</label><select id="ordProject"><option value="">None</option>${projOpts}</select></div></div>
-    <div class="form-row"><label>Expected Delivery Date</label><input type="date" id="ordExpected"></div>
-    <div class="form-row"><label>Notes</label><textarea id="ordNotes" rows="2"></textarea></div>
-    <hr style="border:none;border-top:1px solid var(--border-light);margin:16px 0"><h3 class="mb-8">Materials to Order</h3>${rows}
-  `, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveNewOrder()">Create Order</button>`);
-}
-
-function saveNewOrder() {
-  const items = [];
-  document.querySelectorAll('.order-qty').forEach(inp => {
-    const qty = parseInt(inp.value) || 0;
-    if (qty > 0) {
-      const sKey = inp.dataset.mat;
-      items.push({ material: sKey, name: sKey.split('|')[0], pkg: sKey.split('|')[1], quantity: qty });
-    }
-  });
-  if (items.length === 0) { toast('No materials selected', 'warn'); return; }
-  const id = 'ord_' + uid();
-  const projId = $('ordProject').value;
-  orders[id] = {
-    id, ref: $('ordRef').value.trim(), projectId: projId,
-    projectName: projId ? projects[projId]?.name : '', status: 'pending',
-    items, createdAt: new Date().toISOString(), createdBy: currentUser,
-    expectedDate: $('ordExpected').value, notes: $('ordNotes').value.trim()
-  };
-  if (db) db.doc('orders/' + id).set(orders[id]);
-  logActivity(`created order ${orders[id].ref}`);
-  closeModal();
-  toast('Order created');
-  renderOrders();
-}
-
-function markOrdered(ordId) {
-  const o = orders[ordId];
-  if (!o) return;
-  const expDate = prompt('Expected delivery date (YYYY-MM-DD):', o.expectedDate || '');
-  o.status = 'ordered';
-  if (expDate) o.expectedDate = expDate;
-  o.orderedAt = new Date().toISOString();
-  if (db) db.doc('orders/' + ordId).set(o);
-  logActivity(`marked order ${o.ref} as ordered`);
-  toast('Order marked as ordered');
-  renderOrders();
-}
-
-function receiveOrder(ordId) {
-  const o = orders[ordId];
-  if (!o) return;
-  o.status = 'received';
-  o.receivedAt = new Date().toISOString();
-  // Add to stock
-  (o.items || []).forEach(item => {
-    if (!stockData[item.material]) stockData[item.material] = { quantity: 0, minStock: 0 };
-    stockData[item.material].quantity += item.quantity;
-  });
-  if (db) {
-    db.doc('orders/' + ordId).set(o);
-    db.doc('stock/materials').set(stockData);
-  }
-  logActivity(`received order ${o.ref} (${(o.items || []).length} items added to stock)`);
-  toast('Order received and stock updated');
-  renderOrders();
-}
-
-function viewOrder(ordId) {
-  const o = orders[ordId];
-  if (!o) return;
-  openModal('Order ' + (o.ref || ordId), `
-    <div class="form-grid mb-16"><div><label>Reference</label><p>${o.ref}</p></div><div><label>Status</label><p>${o.status}</p></div></div>
-    <div class="form-grid mb-16"><div><label>Project</label><p>${o.projectName || '—'}</p></div><div><label>Expected</label><p>${fmtDate(o.expectedDate)}</p></div></div>
-    <table><thead><tr><th>Material</th><th>Pkg</th><th>Quantity</th></tr></thead><tbody>${(o.items || []).map(i => `<tr><td>${i.name}</td><td>${i.pkg}</td><td>${i.quantity}</td></tr>`).join('')}</tbody></table>
-    ${o.notes ? `<div class="mt-16"><label>Notes</label><p>${o.notes}</p></div>` : ''}
-  `, `<button class="btn btn-secondary" onclick="closeModal()">Close</button>`);
-}
-
-function editOrder(ordId) {
-  const o = orders[ordId];
-  if (!o || o.status !== 'pending') { toast('Only pending orders can be edited', 'warn'); return; }
-  const allMats = new Set();
-  catalogKeys().forEach(k => allMats.add(k));
-  Object.keys(stockData).forEach(k => allMats.add(k));
-  const sorted = [...allMats].sort();
-  const existingQty = {};
-  (o.items || []).forEach(i => { existingQty[i.material] = i.quantity; });
-  const rows = sorted.map(key => {
-    const [name, pkg] = key.split('|');
-    return `<div class="form-grid" style="grid-template-columns:2fr 1fr;align-items:end;margin-bottom:6px"><div class="text-sm"><strong>${name}</strong> (${pkg})</div><div><input type="number" class="order-qty" data-mat="${key}" value="${existingQty[key] || 0}" min="0"></div></div>`;
-  }).join('');
-  const projOpts = Object.values(projects).map(p => `<option value="${p.id}" ${p.id === o.projectId ? 'selected' : ''}>${p.name}</option>`).join('');
-  openModal('Edit Material Order', `
-    <div class="form-grid"><div class="form-row"><label>Order Reference</label><input type="text" id="ordRef" value="${escAttr(o.ref)}"></div>
-    <div class="form-row"><label>Related Project</label><select id="ordProject"><option value="">None</option>${projOpts}</select></div></div>
-    <div class="form-row"><label>Expected Delivery Date</label><input type="date" id="ordExpected" value="${o.expectedDate || ''}"></div>
-    <div class="form-row"><label>Notes</label><textarea id="ordNotes" rows="2">${escAttr(o.notes || '')}</textarea></div>
-    <hr style="border:none;border-top:1px solid var(--border-light);margin:16px 0"><h3 class="mb-8">Materials to Order</h3>${rows}
-  `, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveEditOrder('${ordId}')">Save Changes</button>`);
-}
-
-function saveEditOrder(ordId) {
-  const o = orders[ordId];
-  if (!o) return;
-  const items = [];
-  document.querySelectorAll('.order-qty').forEach(inp => {
-    const qty = parseInt(inp.value) || 0;
-    if (qty > 0) {
-      const sKey = inp.dataset.mat;
-      items.push({ material: sKey, name: sKey.split('|')[0], pkg: sKey.split('|')[1], quantity: qty });
-    }
-  });
-  if (items.length === 0) { toast('No materials selected', 'warn'); return; }
-  const projId = $('ordProject').value;
-  Object.assign(o, {
-    ref: $('ordRef').value.trim(),
-    projectId: projId,
-    projectName: projId ? projects[projId]?.name : '',
-    items,
-    expectedDate: $('ordExpected').value,
-    notes: $('ordNotes').value.trim(),
-    updatedAt: new Date().toISOString()
-  });
-  if (db) db.doc('orders/' + ordId).set(o);
-  logActivity(`updated order ${o.ref}`);
-  closeModal();
-  toast('Order updated');
-  renderOrders();
-}
-
-function deleteOrder(ordId) {
-  const o = orders[ordId];
-  if (!o) return;
-  showWarning('Delete Order', `Delete order "${o.ref || ordId}"? This cannot be undone.`, () => {
-    delete orders[ordId];
-    if (db) db.doc('orders/' + ordId).delete();
-    logActivity(`deleted order ${o.ref || ordId}`);
-    toast('Order deleted');
-    renderOrders();
-  });
 }
 
 // ========== REMINDERS ==========
@@ -4777,18 +4543,15 @@ function renderAnalytics() {
   }
   const delCounts = months.map(m => Object.values(deliveries).filter(d => { if (!d.date) return false; const dd = new Date(d.date); return dd.getFullYear()===m.year&&dd.getMonth()===m.month; }).length);
   const matCounts = months.map(m => Object.values(deliveries).filter(d => { if (!d.date) return false; const dd = new Date(d.date); return dd.getFullYear()===m.year&&dd.getMonth()===m.month; }).reduce((s,d) => s+(d.items||[]).reduce((ss,i) => ss+(i.quantity||0),0),0));
-  const ordCounts = months.map(m => Object.values(orders).filter(o => { if (!o.createdAt) return false; const dd = new Date(o.createdAt); return dd.getFullYear()===m.year&&dd.getMonth()===m.month; }).length);
   const projCounts = months.map(() => Object.values(projects).filter(p => p.status==='active'||p.status==='planning').length);
   const labels = months.map(m => m.label);
   $('dashAnalytics').innerHTML = `
     <div class="an-card"><h3>Deliveries / Month</h3><canvas id="chartDel"></canvas></div>
     <div class="an-card"><h3>Materials Consumed (packs)</h3><canvas id="chartMat"></canvas></div>
-    <div class="an-card"><h3>Material Orders Placed</h3><canvas id="chartOrd"></canvas></div>
     <div class="an-card"><h3>Active Sales Orders</h3><canvas id="chartProj"></canvas></div>`;
   requestAnimationFrame(() => {
     drawBarChart('chartDel', labels, delCounts, '--blue');
     drawBarChart('chartMat', labels, matCounts, '--green');
-    drawBarChart('chartOrd', labels, ordCounts, '--amber');
     drawBarChart('chartProj', labels, projCounts, '--blue');
   });
 }
@@ -5485,16 +5248,9 @@ const BATCH_CFG = {
   batchProj: { del: 'batchDeleteProjects', actions: `
     <select class="batch-select" onchange="batchSetProjectStatus(this.value);this.value=''"><option value="">Set status…</option><option value="planning">Planning</option><option value="active">Active</option><option value="completed">Completed</option><option value="archived">Archived</option></select>
     <button class="btn btn-secondary btn-sm" onclick="batchExportProjects()">Export CSV</button>` },
-  batchOrd: { del: 'batchDeleteOrders', actions: `
-    <button class="btn btn-secondary btn-sm" onclick="batchMarkOrdered()">Mark Ordered</button>
-    <button class="btn btn-primary btn-sm" onclick="batchReceiveOrders()">Receive</button>
-    <button class="btn btn-secondary btn-sm" onclick="batchExportOrders()">Export CSV</button>` },
   batchRem: { del: 'batchDeleteReminders', actions: `
     <button class="btn btn-primary btn-sm" onclick="batchCompleteReminders()">Mark Done</button>
     <button class="btn btn-secondary btn-sm" onclick="batchRescheduleReminders()">Reschedule</button>` },
-  batchPlan: { del: null, actions: `
-    <button class="btn btn-primary btn-sm" onclick="batchPlannerOrder()">Create order</button>
-    <button class="btn btn-secondary btn-sm" onclick="batchPlannerExport()">Export CSV</button>` },
   batchRec: { del: null, actions: `
     <button class="btn btn-primary btn-sm" onclick="batchReconApply()">Use ERP quantity</button>
     <button class="btn btn-secondary btn-sm" onclick="reconExport(true)">Export CSV</button>` },
@@ -5537,60 +5293,6 @@ function batchExportProjects() {
   if (ids.length === 0) return;
   saveCsv('projects.csv', [['Project', 'Client', 'Location', 'Status', 'Systems', 'Deadline']]
     .concat(ids.map(id => projects[id]).filter(Boolean).map(p => [p.name, p.client, p.location, p.status, (p.systems || []).length, p.deadline])));
-}
-
-// Orders
-function batchMarkOrdered() {
-  const ids = selIds('chk-ord').filter(id => orders[id]?.status === 'pending');
-  if (ids.length === 0) { toast('Select pending orders to mark as ordered', 'warn'); return; }
-  openModal(`Mark ${ids.length} Order${ids.length > 1 ? 's' : ''} as Ordered`, `
-    <div class="form-row"><label>Expected delivery date (optional)</label><input type="date" id="batchOrdDate"></div>
-    <div class="form-help">Applies to ${ids.length} pending order${ids.length > 1 ? 's' : ''}; other selected orders are skipped.</div>`,
-    `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="doBatchMarkOrdered(${JSON.stringify(ids).replace(/"/g, '&quot;')})">Mark Ordered</button>`);
-}
-
-function doBatchMarkOrdered(ids) {
-  const date = $('batchOrdDate')?.value || '';
-  ids.forEach(id => {
-    const o = orders[id];
-    if (!o) return;
-    o.status = 'ordered';
-    if (date) o.expectedDate = date;
-    o.orderedAt = new Date().toISOString();
-    if (db) db.doc('orders/' + id).set(o);
-  });
-  logActivity(`marked ${ids.length} orders as ordered`);
-  closeModal();
-  toast(`${ids.length} orders marked as ordered`);
-  renderOrders();
-}
-
-function batchReceiveOrders() {
-  const ids = selIds('chk-ord').filter(id => orders[id]?.status === 'ordered');
-  if (ids.length === 0) { toast('Select orders with status "ordered" to receive', 'warn'); return; }
-  showWarning(`Receive ${ids.length} Material Orders`, 'Mark the selected ordered orders as received and add their items to stock?', () => {
-    ids.forEach(id => {
-      const o = orders[id];
-      o.status = 'received';
-      o.receivedAt = new Date().toISOString();
-      (o.items || []).forEach(item => {
-        if (!stockData[item.material]) stockData[item.material] = { quantity: 0, minStock: 0 };
-        stockData[item.material].quantity += item.quantity;
-      });
-      if (db) db.doc('orders/' + id).set(o);
-    });
-    if (db) db.doc('stock/materials').set(stockData);
-    logActivity(`received ${ids.length} orders`);
-    toast(`${ids.length} orders received, stock updated`);
-    renderOrders();
-  });
-}
-
-function batchExportOrders() {
-  const ids = selIds('chk-ord');
-  if (ids.length === 0) return;
-  saveCsv('orders.csv', [['Reference', 'Project', 'Status', 'Created', 'Expected', 'Items']]
-    .concat(ids.map(id => orders[id]).filter(Boolean).map(o => [o.ref, o.projectName, o.status, (o.createdAt || '').slice(0, 10), o.expectedDate, (o.items || []).map(i => `${i.name} (${i.pkg}) x${i.quantity}`).join('; ')])));
 }
 
 // Deliveries
@@ -5642,7 +5344,7 @@ function doBatchReschedule(ids) {
 // ========== BATCH SELECT & DELETE ==========
 function toggleAll(cls, headerCb) {
   document.querySelectorAll('.' + cls).forEach(cb => cb.checked = headerCb.checked);
-  const barId = { 'chk-proj':'batchProj','chk-ord':'batchOrd','chk-rem':'batchRem','chk-rec':'batchRec','chk-plan':'batchPlan' }[cls];
+  const barId = { 'chk-proj':'batchProj','chk-rem':'batchRem','chk-rec':'batchRec' }[cls];
   if (barId) updateBatchBar(cls, barId);
 }
 
@@ -5690,19 +5392,6 @@ function batchDeleteProjects() {
     renderProjects();
   });
 }
-
-function batchDeleteOrders() {
-  const ids = [...document.querySelectorAll('.chk-ord:checked')].map(cb => cb.value);
-  if (ids.length === 0) return;
-  const received = ids.filter(id => orders[id]?.status === 'received');
-  if (received.length > 0) { toast('Cannot delete received orders', 'warn'); return; }
-  showWarning('Delete ' + ids.length + ' Material Orders', 'Permanently delete ' + ids.length + ' selected material orders?', () => {
-    ids.forEach(id => { const o = orders[id]; delete orders[id]; if (db) db.doc('orders/' + id).delete(); if (o) logActivity('deleted order ' + (o.ref || id)); });
-    toast(ids.length + ' orders deleted');
-    renderOrders();
-  });
-}
-
 
 function batchDeleteReminders() {
   const ids = [...document.querySelectorAll('.chk-rem:checked')].map(cb => cb.value);
@@ -5919,7 +5608,7 @@ HOW TO ANSWER
 - Never claim you changed anything: you can only read data.
 
 ABOUT THE APP
-Left menu: Dashboard (KPIs, alerts, analytics charts), Sales Orders (the customer jobs, formerly called Projects), Warehouse (raw materials and products in stock, formerly Stock), Material Orders (purchase orders to suppliers for raw materials, formerly Orders), Reminders, Timeline (Gantt of phases), Production, Systems Catalogue. The user may still say project / stock / order: map them to these names.
+Left menu: Dashboard (KPIs, alerts, analytics charts), Sales Orders (the customer jobs, formerly called Projects), Warehouse (raw materials and products in stock, formerly Stock), Material Orders (one simple check: is there enough in the Warehouse to execute the active sales orders or one chosen sales order? If not, it lists the missing materials and packs, and offers an Excel or PDF list; formerly the supplier-order tracking), Reminders, Timeline (Gantt of phases), Production, Systems Catalogue. The user may still say project / stock / order: map them to these names.
 Sales Orders list: New Sales Order, table with checkboxes; selecting rows shows a bar with bulk actions (set status, export CSV, delete).
 New Sales Order: "Attach Offer or Invoice" lets AI read a PDF/photo and fill client, location, deadline, notes, payment terms and the exact material quantities; each attached file has Preview, Edit and delete. Product systems can also be added manually: pick a system, then list its surfaces (surface type, interior/exterior, substrate, m2); the app picks the layers from the Cement Plus BOM for each surface (e.g. no mesh or D-Base 60 on a smooth substrate), adds up the materials and combines packs with the least leftover (shown live as a preview).
 Project tabs: Overview (systems, progress), Phases (a delivery/production stage: choose pack quantities per material for the phase, optional m2 helper, start and target dates, status; "Issue to production" creates a production order), Materials (required packs, in stock, delivered, remaining), Payment Terms (total, terms, installments with Paid/Pending/Overdue, mark paid), Deliveries (record a delivery: deducts stock, delivery note CSV, photos), Files (upload, preview), Production (the project's production orders). At the top of every sales order there is one Notes board (everyone can read and add notes; production sees them on its orders and on the floor screen).
@@ -6094,7 +5783,7 @@ function chatToolDefs() {
       inputSchema: { type: 'object', properties: { material: str('Material name words'), only_low: { type: 'boolean' } } }, execute: toolStockLevels },
     { name: 'production_orders', description: 'Production orders given to the production unit: status (issued, in_production, completed, cancelled), project, phase, due date, items ordered/produced. Filter by status or project.',
       inputSchema: { type: 'object', properties: { status: { type: 'string', description: 'issued | in_production | completed | cancelled' }, project: { type: 'string', description: 'Project name words' } } }, execute: toolProductionOrders },
-    { name: 'reorder_plan', description: 'Reorder planner result: materials to order now/soon/later with stock, minimum, remaining demand of active projects, already ordered quantity, draft orders, needed-by and order-by dates and suggested packs.', execute: toolReorderPlan },
+    { name: 'material_check', description: 'Is there enough in the Warehouse to execute the active sales orders (or one sales order)? Returns enough yes/no and the missing materials with packs and whether to buy or produce them.', inputSchema: { type: 'object', properties: { project: str('Sales order name (optional; default all active sales orders)') } }, execute: toolMaterialCheck },
     { name: 'erp_reconciliation', description: 'Result of the last ERP stock file comparison: counts of matching/different materials and the list of differences (ERP minus app, in packs) with last delivery/received dates.', execute: toolErpReconciliation },
     { name: 'payments_summary', description: 'Payment totals across all projects: total, paid, outstanding and overdue installments per project.', execute: toolPayments }
   ];
@@ -6172,7 +5861,6 @@ async function init() {
     db.doc('settings/planner').onSnapshot(snap => {
       if (snap.exists) plannerSettings = { lead: 14, includePlanning: false, leads: {}, ...thaw(snap.data()) };
       if (!plannerSettings.leads) plannerSettings.leads = {};
-      if (plannerOpen) renderPlanner();
     });
     // Subscribe to ERP reconciliation snapshot
     db.doc('recon/last').onSnapshot(snap => {
