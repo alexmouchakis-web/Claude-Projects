@@ -1165,6 +1165,9 @@ const $ = id => document.getElementById(id);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).substr(2, 6);
 const fmtDate = d => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 const escAttr = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+// Sales order label: order name + customer, e.g. "Offer 376 — CUSTOMER NAME"
+function soName(p) { if (!p) return ''; const n = p.name || '', c = (p.client || '').trim(); return c && !n.toLowerCase().includes(c.toLowerCase()) ? n + ' — ' + c : n; }
+function poSoName(o) { const p = o && projects[o.projectId]; return p ? soName(p) : ((o && o.projectName) || ''); }
 const daysDiff = (a, b) => Math.ceil((new Date(a) - new Date(b)) / 86400000);
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -1252,7 +1255,7 @@ document.querySelectorAll('.tab').forEach(t => {
 // ========== DASHBOARD ==========
 function renderDashProduction() {
   const running = Object.values(productionOrders).filter(o => o.status === 'in_production');
-  $('dashProduction').innerHTML = running.length ? running.map(o => `<div class="dash-prod" role="button" tabindex="0" onclick="openFloor('${o.id}')"><div class="flex justify-between items-center" style="flex-wrap:wrap;gap:6px"><span><strong>${escAttr(o.ref)}</strong> <span class="text-sm text-muted">${escAttr(o.projectName)}${o.phaseName ? ' — ' + escAttr(o.phaseName) : ''}</span> <span class="chip chip-blue">${poStageLabel(o.stage)}</span></span><span class="text-sm text-muted">${poProducedTotal(o)} / ${poPacks(o)} packs${o.updatedAt ? ' · ' + fmtTime(o.updatedAt) + ' ' + escAttr(o.updatedBy || '') : ''}</span></div><div class="progress-bar"><div class="progress-fill blue" style="width:${poPct(o)}%"></div></div></div>`).join('') : '<div class="text-muted text-sm">Nothing in production right now.</div>';
+  $('dashProduction').innerHTML = running.length ? running.map(o => `<div class="dash-prod" role="button" tabindex="0" onclick="openFloor('${o.id}')"><div class="flex justify-between items-center" style="flex-wrap:wrap;gap:6px"><span><strong>${escAttr(o.ref)}</strong> <span class="text-sm text-muted">${escAttr(poSoName(o))}${o.phaseName ? ' — ' + escAttr(o.phaseName) : ''}</span> <span class="chip chip-blue">${poStageLabel(o.stage)}</span></span><span class="text-sm text-muted">${poProducedTotal(o)} / ${poPacks(o)} packs${o.updatedAt ? ' · ' + fmtTime(o.updatedAt) + ' ' + escAttr(o.updatedBy || '') : ''}</span></div><div class="progress-bar"><div class="progress-fill blue" style="width:${poPct(o)}%"></div></div></div>`).join('') : '<div class="text-muted text-sm">Nothing in production right now.</div>';
 }
 
 function renderDashboard() {
@@ -1318,25 +1321,25 @@ function generateAlerts() {
   Object.values(projects).filter(p => p.status === 'active').forEach(p => {
     if (p.deadline) {
       const days = daysDiff(p.deadline, now);
-      if (days < 0) alerts.push({ level: 'red', message: `Sales order "${p.name}" is ${Math.abs(days)} days past deadline`, go: proj(p.id) });
-      else if (days <= 7) alerts.push({ level: 'amber', message: `Sales order "${p.name}" deadline in ${days} days`, go: proj(p.id) });
+      if (days < 0) alerts.push({ level: 'red', message: `Sales order "${soName(p)}" is ${Math.abs(days)} days past deadline`, go: proj(p.id) });
+      else if (days <= 7) alerts.push({ level: 'amber', message: `Sales order "${soName(p)}" deadline in ${days} days`, go: proj(p.id) });
     }
     (p.phases || []).filter(ph => ph.status !== 'completed').forEach(ph => {
       if (ph.targetDate) {
         const days = daysDiff(ph.targetDate, now);
         const go = proj(p.id) + ";goTab('phases')";
-        if (days < 0) alerts.push({ level: 'red', message: `"${p.name}" — ${ph.name} is overdue by ${Math.abs(days)} days`, go });
-        else if (days <= 5) alerts.push({ level: 'amber', message: `"${p.name}" — ${ph.name} due in ${days} days`, go });
+        if (days < 0) alerts.push({ level: 'red', message: `"${soName(p)}" — ${ph.name} is overdue by ${Math.abs(days)} days`, go });
+        else if (days <= 5) alerts.push({ level: 'amber', message: `"${soName(p)}" — ${ph.name} due in ${days} days`, go });
       }
     });
   });
   const nMissing = matMissingCount();
   if (nMissing) alerts.push({ level: 'amber', message: `${nMissing} material${nMissing === 1 ? ' is' : 's are'} missing in the Warehouse for the active sales orders — open Material Orders`, go: "navigate('orders')" });
-  Object.values(projects).filter(p => p.loading && p.loading.ready && p.status !== 'archived').forEach(p => alerts.push({ level: 'blue', message: `📦 Ready for loading: "${p.name}" (${p.loading.ref || 'production completed'})`, go: proj(p.id) }));
-  Object.values(projects).filter(p => p.status === 'planning' && Object.values(productionOrders).some(o => o.projectId === p.id && poIsOpen(o))).forEach(p => alerts.push({ level: 'amber', message: `"${p.name}" has production orders but is still in Planning — set it to Active`, go: proj(p.id) }));
-  try { const sch = prodSchedule(); Object.values(productionOrders).filter(poIsOpen).forEach(o => { const e = sch[o.id]; if (e && e.late && !poOverdue(o)) alerts.push({ level: 'amber', message: `Production order ${o.ref} (${o.projectName}) is expected to finish ${slotText(e.end, e.end).replace(/^(\S+ ).*$/, '$1')}${hm(e.end)} — after its due date`, go: "navigate('production')" }); }); } catch (e) { console.error(e); }
+  Object.values(projects).filter(p => p.loading && p.loading.ready && p.status !== 'archived').forEach(p => alerts.push({ level: 'blue', message: `📦 Ready for loading: "${soName(p)}" (${p.loading.ref || 'production completed'})`, go: proj(p.id) }));
+  Object.values(projects).filter(p => p.status === 'planning' && Object.values(productionOrders).some(o => o.projectId === p.id && poIsOpen(o))).forEach(p => alerts.push({ level: 'amber', message: `"${soName(p)}" has production orders but is still in Planning — set it to Active`, go: proj(p.id) }));
+  try { const sch = prodSchedule(); Object.values(productionOrders).filter(poIsOpen).forEach(o => { const e = sch[o.id]; if (e && e.late && !poOverdue(o)) alerts.push({ level: 'amber', message: `Production order ${o.ref} (${poSoName(o)}) is expected to finish ${slotText(e.end, e.end).replace(/^(\S+ ).*$/, '$1')}${hm(e.end)} — after its due date`, go: "navigate('production')" }); }); } catch (e) { console.error(e); }
   Object.values(productionOrders).filter(poIsOpen).forEach(o => {
-    if (poOverdue(o)) alerts.push({ level: 'red', message: `Production order ${o.ref} (${o.projectName}) is overdue`, go: "navigate('production')" });
+    if (poOverdue(o)) alerts.push({ level: 'red', message: `Production order ${o.ref} (${poSoName(o)}) is overdue`, go: "navigate('production')" });
     else if (o.status === 'issued' && o.issuedAt && daysDiff(now, o.issuedAt) >= 2) alerts.push({ level: 'amber', message: `Production order ${o.ref} has been waiting ${daysDiff(now, o.issuedAt)} days to start`, go: "navigate('production')" });
   });
   Object.values(reminders).filter(r => !r.done).forEach(r => {
@@ -1753,7 +1756,7 @@ function duplicateProject() {
   dup.systems.forEach(s => s.id = uid());
   projects[newId] = dup;
   if (db) db.doc('projects/' + newId).set(dup);
-  logActivity(`duplicated project "${p.name}"`);
+  logActivity(`duplicated project "${soName(p)}"`);
   toast('Project duplicated');
   navigate('project-detail', newId);
 }
@@ -1761,10 +1764,10 @@ function duplicateProject() {
 function deleteProject() {
   const p = projects[currentProject];
   if (!p) return;
-  showWarning('Delete Project', `Are you sure you want to delete "<strong>${p.name}</strong>"? This will permanently remove the project, all its phases, notes, and file references. Deliveries and orders linked to it will remain in the system.`, () => {
+  showWarning('Delete Project', `Are you sure you want to delete "<strong>${soName(p)}</strong>"? This will permanently remove the project, all its phases, notes, and file references. Deliveries and orders linked to it will remain in the system.`, () => {
     delete projects[currentProject];
     if (db) db.doc('projects/' + currentProject).delete();
-    logActivity(`deleted project "${p.name}"`);
+    logActivity(`deleted project "${soName(p)}"`);
     currentProject = null;
     toast('Project deleted');
     navigate('projects');
@@ -2160,7 +2163,7 @@ function doSavePhase(p, editId, name, quantities, allocations) {
   }
   p.updatedAt = new Date().toISOString();
   saveProjectDoc(p);
-  logActivity(`${editId ? 'updated' : 'added'} phase "${name}" in "${p.name}"`);
+  logActivity(`${editId ? 'updated' : 'added'} phase "${name}" in "${soName(p)}"`);
   closeModal();
   toast(editId ? 'Phase updated' : 'Phase added');
   renderProjectDetail();
@@ -2173,7 +2176,7 @@ function updatePhaseStatus(phId, status) {
     ph.status = status;
     p.updatedAt = new Date().toISOString();
     if (db) db.doc('projects/' + p.id).set(p);
-    logActivity(`set ${ph.name} to "${status}" in "${p.name}"`);
+    logActivity(`set ${ph.name} to "${status}" in "${soName(p)}"`);
     renderProjectDetail();
   }
 }
@@ -2334,7 +2337,7 @@ async function doSaveDelivery(items) {
   });
   if (db) db.doc('stock/materials').set(stockData);
   clearLoading(currentProject);
-  logActivity(`recorded delivery ${del.ref} for "${projects[currentProject]?.name}" (${items.length} items)`);
+  logActivity(`recorded delivery ${del.ref} for "${soName(projects[currentProject])}" (${items.length} items)`);
   closeModal();
   toast('Delivery recorded and stock updated');
   renderProjectDetail();
@@ -2427,7 +2430,7 @@ async function uploadFile() {
       const cat = prompt('File category (e.g., Delivery Note, Invoice, Offer, Photo):') || 'Document';
       p.files.push({ id: result.id, name: file.name, url: result.url, category: cat, uploadedAt: new Date().toISOString(), uploadedBy: currentUser });
       if (db) db.doc('projects/' + p.id).set(p);
-      logActivity(`uploaded file "${file.name}" to "${p.name}"`);
+      logActivity(`uploaded file "${file.name}" to "${soName(p)}"`);
       toast('File uploaded');
       renderFiles(p);
     } catch (e) { toast('Upload failed: ' + e.message, 'error'); }
@@ -2480,7 +2483,7 @@ function addNote() {
   p.updatedAt = new Date().toISOString();
   $('newNote').value = '';
   saveProjectDoc(p);
-  logActivity(`added a note to "${p.name}"`);
+  logActivity(`added a note to "${soName(p)}"`);
   toast('Note added');
   renderNotes(p);
 }
@@ -2748,7 +2751,7 @@ function matCheck(sel) {
   const one = sel !== 'all' && projects[sel] ? projects[sel] : null;
   const list = one ? [one] : Object.values(projects).filter(p => p.status === 'active');
   const need = {};
-  list.forEach(p => Object.entries(remainingDemandOf(p)).forEach(([k, q]) => { const r = need[k] || (need[k] = { key: k, need: 0, by: [] }); r.need += q; r.by.push(p.name); }));
+  list.forEach(p => Object.entries(remainingDemandOf(p)).forEach(([k, q]) => { const r = need[k] || (need[k] = { key: k, need: 0, by: [] }); r.need += q; r.by.push(soName(p)); }));
   const reserved = one ? reservedForOthers(one.id) : {};
   const rows = Object.values(need).map(r => {
     const [name, pkg] = r.key.split('|'), stock = (stockData[r.key] || {}).quantity || 0, res = reserved[r.key] || 0, avail = Math.max(0, stock - res);
@@ -2766,7 +2769,7 @@ function renderOrders() {
   if (mcSel !== 'all' && !projects[mcSel]) mcSel = 'all';
   if (!act.length && !plan.length) { box.innerHTML = '<div class="card"><div class="card-body"><div class="empty-state"><p>No sales orders yet. Create a sales order, then come back to check the materials.</p></div></div></div>'; return; }
   const c = matCheck(mcSel);
-  const opt = p => `<option value="${p.id}" ${mcSel === p.id ? 'selected' : ''}>${escAttr(p.name)}</option>`;
+  const opt = p => `<option value="${p.id}" ${mcSel === p.id ? 'selected' : ''}>${escAttr(soName(p))}</option>`;
   const picker = `<div class="form-row mc-pick"><label for="mcSel">Check the Warehouse for</label><select id="mcSel" onchange="mcSel=this.value;renderOrders()">
       <option value="all" ${mcSel === 'all' ? 'selected' : ''}>All active sales orders together (${act.length})</option>
       ${act.length ? `<optgroup label="One active sales order">${act.map(opt).join('')}</optgroup>` : ''}
@@ -3173,7 +3176,7 @@ function openNewReminder() {
     <div class="form-grid"><div class="form-row"><label>Date</label><input type="date" id="remDate" value="${today()}"></div>
     <div class="form-row"><label>Time</label><input type="time" id="remTime" value="09:00"></div></div>
     <div class="form-row"><label>Assign To</label><div class="flex gap-8 flex-wrap">${teamChecks}</div></div>
-    <div class="form-row"><label>Related Project</label><select id="remProject"><option value="">None</option>${Object.values(projects).map(p => `<option value="${p.id}">${p.name}</option>`).join('')}</select></div>
+    <div class="form-row"><label>Related Project</label><select id="remProject"><option value="">None</option>${Object.values(projects).map(p => `<option value="${p.id}">${escAttr(soName(p))}</option>`).join('')}</select></div>
   `, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveReminder()">Create Reminder</button>`);
 }
 
@@ -3223,7 +3226,7 @@ function editReminder(id) {
     <div class="form-grid"><div class="form-row"><label>Date</label><input type="date" id="remDate" value="${r.date || ''}"></div>
     <div class="form-row"><label>Time</label><input type="time" id="remTime" value="${r.time || '09:00'}"></div></div>
     <div class="form-row"><label>Assign To</label><div class="flex gap-8 flex-wrap">${teamChecks}</div></div>
-    <div class="form-row"><label>Related Project</label><select id="remProject"><option value="">None</option>${Object.values(projects).map(p => `<option value="${p.id}" ${p.id === r.projectId ? 'selected' : ''}>${p.name}</option>`).join('')}</select></div>
+    <div class="form-row"><label>Related Project</label><select id="remProject"><option value="">None</option>${Object.values(projects).map(p => `<option value="${p.id}" ${p.id === r.projectId ? 'selected' : ''}>${escAttr(soName(p))}</option>`).join('')}</select></div>
   `, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveEditReminder('${id}')">Save Changes</button>`);
 }
 
@@ -3368,7 +3371,7 @@ function saveMaterialOverrides(sysIdx) {
   if (extraProducts.length) sys.extraProducts = extraProducts;
   p.updatedAt = new Date().toISOString();
   saveProjectDoc(p);
-  logActivity(`adjusted materials for ${sys.systemName} in "${p.name}"`);
+  logActivity(`adjusted materials for ${sys.systemName} in "${soName(p)}"`);
   closeModal();
   toast('Material adjustments saved');
   renderProjectDetail();
@@ -3450,7 +3453,7 @@ function markReadyForLoading(o) {
   p.loading = { ready: true, at: new Date().toISOString(), by: currentUser, ref: o.ref };
   p.updatedAt = new Date().toISOString();
   saveProjectDoc(p);
-  logActivity(`"${p.name}" is ready for loading (${o.ref} completed)`);
+  logActivity(`"${soName(p)}" is ready for loading (${o.ref} completed)`);
 }
 function clearLoading(pid) {
   const p = projects[pid];
@@ -3462,7 +3465,7 @@ function clearLoading(pid) {
 function markLoaded(pid) {
   clearLoading(pid);
   const p = projects[pid];
-  if (p) logActivity(`"${p.name}" was loaded`);
+  if (p) logActivity(`"${soName(p)}" was loaded`);
   toast('Marked as loaded');
   renderProjectDetail();
 }
@@ -3490,7 +3493,7 @@ function poCardHtml(o, showProject) {
   return `<div class="prod-card">
     <div class="flex justify-between items-center" style="flex-wrap:wrap;gap:8px">
       <div class="flex items-center gap-8" style="flex-wrap:wrap"><strong>${escAttr(o.ref)}</strong>
-        ${showProject ? `<a class="text-sm" style="cursor:pointer;color:var(--blue)" onclick="navigate('project-detail','${o.projectId}')">${escAttr(o.projectName || '')}</a>` : ''}
+        ${showProject ? `<a class="text-sm" style="cursor:pointer;color:var(--blue)" onclick="navigate('project-detail','${o.projectId}')">${escAttr(poSoName(o) || '')}</a>` : ''}
         ${o.phaseName ? `<span class="text-sm text-muted">— ${escAttr(o.phaseName)}</span>` : ''}
         <span class="chip ${cls}">${label}</span>
         ${o.priority === 'urgent' ? '<span class="chip chip-red">Urgent</span>' : ''}
@@ -3535,7 +3538,7 @@ function renderProductionPage() {
   const issued = all.filter(o => o.status === 'issued'), running = all.filter(o => o.status === 'in_production');
   const overdue = all.filter(poOverdue);
   const done = all.filter(o => o.status === 'completed' || o.status === 'cancelled').sort((a, b) => (b.completedAt || b.issuedAt || '').localeCompare(a.completedAt || a.issuedAt || ''));
-  const projOpts = Object.values(projects).sort((a, b) => a.name.localeCompare(b.name)).map(p => `<option value="${p.id}" ${prodProject === p.id ? 'selected' : ''}>${escAttr(p.name)}</option>`).join('');
+  const projOpts = Object.values(projects).sort((a, b) => a.name.localeCompare(b.name)).map(p => `<option value="${p.id}" ${prodProject === p.id ? 'selected' : ''}>${escAttr(soName(p))}</option>`).join('');
   const tile = (v, n, label, color) => `<div class="pay-kpi tile-link ${prodView === v ? 'active' : ''}" role="button" tabindex="0" onclick="prodView='${v}';renderProductionPage()"><div class="pk-val" style="color:${color}">${n}</div><div class="pk-label">${label}</div></div>`;
   const section = (title, list, empty) => `<h3 class="mt-16 mb-8">${title} (${list.length})</h3>` + (list.length ? poSorted(list).map(o => poCardHtml(o, true)).join('') : `<div class="text-sm text-muted">${empty}</div>`);
   let body = '';
@@ -3646,7 +3649,7 @@ function renderFloor() {
   $('floorBody').innerHTML = `
     <div class="floor-head">
       <div><div class="floor-ref">${escAttr(o.ref)} <span class="chip ${running ? 'chip-blue' : 'chip-amber'}">${running ? 'In production' : 'Waiting to start'}</span>${o.priority === 'urgent' ? ' <span class="chip chip-red">Urgent</span>' : ''}${poOverdue(o) ? ' <span class="chip chip-red">Overdue</span>' : ''}</div>
-        <div class="floor-sub">${escAttr(o.projectName)}${o.phaseName ? ' — ' + escAttr(o.phaseName) : ''} · ${o.dueDate ? 'Due ' + fmtDate(o.dueDate) : 'No due date'}</div>
+        <div class="floor-sub">${escAttr(poSoName(o))}${o.phaseName ? ' — ' + escAttr(o.phaseName) : ''} · ${o.dueDate ? 'Due ' + fmtDate(o.dueDate) : 'No due date'}</div>
         <div class="floor-time">${poTimeHtml(o, prodSchedule())}</div></div>
       <button class="floor-btn alt floor-close" onclick="closeFloor()">✕ Close</button>
     </div>
@@ -3907,9 +3910,9 @@ function prodDayBars(open, sch, days, opts) {
         if (b <= a) return '';
         used += (b - a) / 60000;
         const left = (a - ds) / span * 100, w = (b - a) / span * 100;
-        const nm = escAttr(o.projectName || ''), ref = escAttr(String(o.ref || '').replace('PO-', ''));
+        const nm = escAttr(poSoName(o) || ''), ref = escAttr(String(o.ref || '').replace('PO-', ''));
         const drag = isNew && opts.drag ? ` data-start="${+pt[0]}"` : '';
-        return `<div class="pd-seg ${isNew ? 'pd-new' : ''}${isNew && opts.drag ? ' pd-drag' : ''}" style="left:${left}%;width:${w}%;${isNew ? '' : 'background:' + colorOf(o)}"${drag} title="${escAttr(o.ref + ' · ' + (o.projectName || '') + ' · ' + hm(a) + '–' + hm(b))}"><span class="pd-l1">${ref} · ${hm(a)}–${hm(b)}</span><span class="pd-l2">${nm}</span></div>`;
+        return `<div class="pd-seg ${isNew ? 'pd-new' : ''}${isNew && opts.drag ? ' pd-drag' : ''}" style="left:${left}%;width:${w}%;${isNew ? '' : 'background:' + colorOf(o)}"${drag} title="${escAttr(o.ref + ' · ' + (poSoName(o) || '') + ' · ' + hm(a) + '–' + hm(b))}"><span class="pd-l1">${ref} · ${hm(a)}–${hm(b)}</span><span class="pd-l2">${nm}</span></div>`;
       }).join('');
     }).join('');
     // hour marks inside the bar and hour labels under it
@@ -3927,7 +3930,7 @@ function prodDayBars(open, sch, days, opts) {
     return `<div class="pd-row"><div class="pd-day"><strong>${dayWord(day)}</strong><span class="text-sm text-muted">${used ? fmtDur(used) + ' booked' : 'free'}${free && used ? ' · ' + fmtDur(free) + ' free' : ''}</span></div>
       <div class="pd-bar" data-ds="${+ds}" data-de="${+de}">${ticks.join('')}${segs}</div><div class="pd-scale text-sm text-muted">${labels.join('')}</div></div>`;
   }).join('');
-  const legend = ordersSorted.map(o => `<span class="pd-key"><i style="background:${colorOf(o)}"></i><strong>${escAttr(o.id === '__new' ? 'NEW JOB' : o.ref)}</strong> ${escAttr(o.projectName || '')} <span class="text-muted">${fmtDur(sch[o.id].minutes)}${o.status === 'in_production' ? ' left' : ''}</span></span>`).join('');
+  const legend = ordersSorted.map(o => `<span class="pd-key"><i style="background:${colorOf(o)}"></i><strong>${escAttr(o.id === '__new' ? 'NEW JOB' : o.ref)}</strong> ${escAttr(poSoName(o) || '')} <span class="text-muted">${fmtDur(sch[o.id].minutes)}${o.status === 'in_production' ? ' left' : ''}</span></span>`).join('');
   return `<div class="pd-rows">${rows}</div><div class="pd-legend">${legend}</div>`;
 }
 
@@ -3961,7 +3964,7 @@ function openFeasibility(projectId) {
   openModal('Can we take this job?', `
     <div class="form-help mb-8">Pick a project (use status <strong>Planning</strong> for an offer that is not confirmed yet). The app puts its materials into the real production queue — current stock, reservations, orders already running — and tells you when it can be ready.</div>
     <div class="form-grid">
-      <div class="form-row"><label>Project</label><select id="fsProject" onchange="fsPin=null;document.getElementById('fsDate').value=(projects[this.value]||{}).deadline||'';feasibilityRun()">${cand.map(p => `<option value="${p.id}" ${p.id === start.id ? 'selected' : ''}>${escAttr(p.name)} — ${p.status}</option>`).join('')}</select></div>
+      <div class="form-row"><label>Project</label><select id="fsProject" onchange="fsPin=null;document.getElementById('fsDate').value=(projects[this.value]||{}).deadline||'';feasibilityRun()">${cand.map(p => `<option value="${p.id}" ${p.id === start.id ? 'selected' : ''}>${escAttr(soName(p))} — ${p.status}</option>`).join('')}</select></div>
       <div class="form-row"><label>Customer needs it ready by</label><input type="date" id="fsDate" value="${start.deadline || ''}" onchange="feasibilityRun()"></div>
     </div>
     <div class="form-grid"><div class="form-row"><label>Priority in the queue</label><select id="fsPrio" onchange="feasibilityRun()"><option value="normal">Normal — after the orders already waiting</option><option value="urgent">Urgent — jumps the queue</option></select></div><div class="form-row" style="align-self:end"><label style="display:flex;align-items:center;gap:6px;text-transform:none;letter-spacing:0;font-size:.85rem"><input type="checkbox" id="fsFull" class="list-check" onchange="feasibilityRun()"> Count the whole job again (ignore orders already issued or delivered)</label><div class="form-help">Edit the project to change its surfaces and m².</div></div></div>
@@ -3980,7 +3983,7 @@ function feasibilityRun() {
     const sch = prodSchedule(), mine = Object.values(productionOrders).filter(o => o.projectId === p.id && poIsOpen(o));
     const rows = mine.map(o => { const e = sch[o.id]; return `<div class="text-sm">• <strong>${escAttr(o.ref)}</strong> — ${o.status === 'in_production' ? 'in production' : 'waiting to start'}${e ? `, expected to finish <strong>${slotText(e.end, e.end).replace(/ \d.*$/, '')} ${hm(e.end)}</strong>${e.late ? ' <span style="color:var(--red)">— after its due date</span>' : ''}` : ''}</div>`; }).join('');
     out.innerHTML = `<div class="fs-verdict ok"><div class="fs-big">This job is already planned</div>
-      <div>All materials of <strong>${escAttr(p.name)}</strong> are already in production orders${mine.length ? '' : ' or delivered'} — there is nothing left to schedule.</div>${rows}</div>
+      <div>All materials of <strong>${escAttr(soName(p))}</strong> are already in production orders${mine.length ? '' : ' or delivered'} — there is nothing left to schedule.</div>${rows}</div>
       <div class="form-help mt-8">To test the whole job as if it were new, tick <strong>Count the whole job again</strong> above.</div>`;
     return;
   }
@@ -3997,7 +4000,7 @@ function feasibilityRun() {
   const fitsAll = fits && (!needsBuy || !dueEnd || buyBy <= dueEnd);
   const verdictCls = fitsAll ? 'ok' : 'no';
   const dayDiff = Math.round(Math.abs(spare) / (prodDayWork() || 480) * 10) / 10;
-  const movedTxt = list => list.length ? list.map(x => `<div class="text-sm">• <strong>${escAttr(x.o.ref)}</strong> ${escAttr(x.o.projectName || '')} would finish ${fmtDur(x.delta)} later</div>`).join('') : '<div class="text-sm text-muted">No other order is delayed.</div>';
+  const movedTxt = list => list.length ? list.map(x => `<div class="text-sm">• <strong>${escAttr(x.o.ref)}</strong> ${escAttr(poSoName(x.o) || '')} would finish ${fmtDur(x.delta)} later</div>`).join('') : '<div class="text-sm text-muted">No other order is delayed.</div>';
   const lastT = Math.max(+e.end, dueEnd ? +dueEnd : 0), startDay = new Date(prodNow().getFullYear(), prodNow().getMonth(), prodNow().getDate());
   let wd = 0; for (let t = new Date(startDay); t <= new Date(lastT) && wd < 14; t = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)) if (prodIsWorkDay(t)) wd++;
   const day = prodDayBars(Object.values(productionOrders).filter(poIsOpen).concat([mk(prio)]), withNew, Math.max(5, Math.min(10, wd + 1)), { drag: true });
@@ -4205,7 +4208,7 @@ function openProdOrder(projectId, phaseId, editId) {
   const phId = o ? (o.phaseId || '') : (phaseId || '');
   openModal(o ? 'Edit Production Order ' + o.ref : 'New Production Order', `
     <div class="form-grid">
-      <div class="form-row"><label>Project</label><select id="poProject" onchange="poProjectChange()" ${o ? 'disabled' : ''}>${projArr.map(x => `<option value="${x.id}" ${x.id === startPid ? 'selected' : ''}>${escAttr(x.name)}</option>`).join('')}</select></div>
+      <div class="form-row"><label>Project</label><select id="poProject" onchange="poProjectChange()" ${o ? 'disabled' : ''}>${projArr.map(x => `<option value="${x.id}" ${x.id === startPid ? 'selected' : ''}>${escAttr(soName(x))}</option>`).join('')}</select></div>
       <div class="form-row"><label>Phase (optional)</label><select id="poPhase" onchange="poPhaseChange()"><option value="">Whole project / no phase</option>${(p.phases || []).map(ph => `<option value="${ph.id}" ${ph.id === phId ? 'selected' : ''}>${escAttr(ph.name)}${ph.targetDate ? ' — ' + fmtDate(ph.targetDate) : ''}</option>`).join('')}</select></div>
     </div>
     <div class="form-grid">
@@ -4270,7 +4273,7 @@ function savePO(editId) {
     const first = ((p.payment || {}).installments || [])[0];
     if (first && !first.paid && ((Number(first.amount) || 0) > 0 || (Number(first.percent) || 0) > 0)) warnings.unshift(`Advance not paid: "${escAttr(first.label)}" (${first.percent ? first.percent + '% · ' : ''}€${first.amount || 0}) is not marked as paid yet.`);
   }
-  if (!editId && p.status === 'planning') warnings.push(`"${escAttr(p.name)}" is still in Planning — issuing this order will make the project Active.`);
+  if (!editId && p.status === 'planning') warnings.push(`"${escAttr(soName(p))}" is still in Planning — issuing this order will make the project Active.`);
   const go = () => doSavePO(editId, p, items, []);
   if (warnings.length) showWarning('Check Before Issuing', warnings.join('<br>') + '<br><br>Issue anyway?', go);
   else go();
@@ -4290,10 +4293,10 @@ function doSavePO(editId, p, items, picks) {
     o = { id, ref: nextOrderRef('PO', productionOrders), status: 'issued', issuedAt: new Date().toISOString(), issuedBy: currentUser, ...base };
     poLog(o, 'Issued to production');
     productionOrders[id] = o;
-    if (p.status === 'planning') { p.status = 'active'; p.updatedAt = new Date().toISOString(); saveProjectDoc(p); logActivity(`project "${p.name}" is now Active (production order ${o.ref} issued)`); }
+    if (p.status === 'planning') { p.status = 'active'; p.updatedAt = new Date().toISOString(); saveProjectDoc(p); logActivity(`project "${soName(p)}" is now Active (production order ${o.ref} issued)`); }
   }
   dbSet('production/' + o.id, o);
-  logActivity(`${editId ? 'edited' : 'issued'} production order ${o.ref} (${items.length} materials) for "${p.name}"`);
+  logActivity(`${editId ? 'edited' : 'issued'} production order ${o.ref} (${items.length} materials) for "${soName(p)}"`);
   closeModal();
   toast(editId ? 'Production order updated' : `Production order ${o.ref} issued`);
   refreshProductionViews();
@@ -4339,7 +4342,7 @@ function poComplete(id) {
       return `<tr><td>${escAttr(i.name)}</td><td>${escAttr(i.pkg)}</td><td>${i.ordered}</td><td><input type="number" class="po-done" data-i="${k}" min="0" step="1" value="${done}" style="width:80px;font-weight:600"></td><td><input type="number" class="po-new" data-i="${k}" min="0" step="1" value="${fresh}" style="width:80px"></td></tr>`;
     }).join('')}</tbody></table></div>
     ${poPicks(o).length ? `<div class="mt-16"><label>Taken from the warehouse</label>${poPicks(o).map((k, n) => `<label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:.85rem;margin:4px 0"><input type="checkbox" class="list-check po-pick-done" data-i="${n}" checked> ${k.qty} × ${escAttr(k.name)} <span class="text-muted">${escAttr(k.pkg)} — picked and ready</span></label>`).join('')}</div>` : ''}
-    <div class="form-row mt-16"><label>Note for the sales order (optional)</label><textarea id="poDoneNotes" rows="2" placeholder="Added to the notes of ${escAttr(o.projectName)}"></textarea></div>`,
+    <div class="form-row mt-16"><label>Note for the sales order (optional)</label><textarea id="poDoneNotes" rows="2" placeholder="Added to the notes of ${escAttr(poSoName(o))}"></textarea></div>`,
     `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="doPoComplete('${id}')">Mark completed</button>`);
 }
 
@@ -4368,7 +4371,7 @@ function doPoComplete(id) {
   toast(`${o.ref} completed${added ? ` — ${added} newly produced packs added to stock` : ''}`);
   poSetStatus(o, 'completed', 'Production completed' + (added ? `, ${added} newly produced packs added to stock` : ''));
   markReadyForLoading(o);
-  if (projects[o.projectId] && projects[o.projectId].loading) toast(`"${projects[o.projectId].name}" is ready for loading`);
+  if (projects[o.projectId] && projects[o.projectId].loading) toast(`"${soName(projects[o.projectId])}" is ready for loading`);
 }
 
 function poCancel(id) {
@@ -4396,7 +4399,7 @@ function poView(id) {
   if (!o) return;
   const [cls, label] = PO_STATUS[o.status];
   openModal('Production Order ' + o.ref, `
-    <div class="form-grid mb-16"><div><label>Project</label><p>${escAttr(o.projectName)}</p></div><div><label>Phase</label><p>${escAttr(o.phaseName || '—')}</p></div></div>
+    <div class="form-grid mb-16"><div><label>Project</label><p>${escAttr(poSoName(o))}</p></div><div><label>Phase</label><p>${escAttr(o.phaseName || '—')}</p></div></div>
     ${poIsOpen(o) ? `<div class="mb-16">${poTimeHtml(o, prodSchedule())}</div>` : ''}
     <div class="form-grid mb-16"><div><label>Status</label><p><span class="chip ${cls}">${label}</span> ${o.priority === 'urgent' ? '<span class="chip chip-red">Urgent</span>' : ''}</p></div><div><label>Due</label><p>${o.dueDate ? fmtDate(o.dueDate) : '—'}</p></div></div>
     <table><thead><tr><th>Material</th><th>Pack</th><th>Ordered</th><th>Produced</th></tr></thead><tbody>${(o.items || []).map(i => `<tr><td>${escAttr(i.name)}</td><td>${escAttr(i.pkg)}</td><td>${i.ordered}</td><td>${['in_production', 'completed'].includes(o.status) ? `<strong>${Number(i.produced) || 0}</strong>${Number(i.produced) >= Number(i.ordered) ? ' ✓' : ''}` : '—'}</td></tr>`).join('')}</tbody></table>
@@ -4435,7 +4438,7 @@ function poTogglePick(id, n, checked) {
 async function poDownload(id) {
   const o = productionOrders[id];
   if (!o) return;
-  const rows = [['CEMENT PLUS - PRODUCTION ORDER'], ['Reference', o.ref], ['Project', o.projectName], ['Phase', o.phaseName || ''], ['Due date', o.dueDate || ''], ['Priority', o.priority], ['Status', PO_STATUS[o.status][1]], ['Instructions', o.notes || ''], [], ['Material', 'Pack', 'Ordered (packs)', 'Produced (packs)']]
+  const rows = [['CEMENT PLUS - PRODUCTION ORDER'], ['Reference', o.ref], ['Project', poSoName(o)], ['Phase', o.phaseName || ''], ['Due date', o.dueDate || ''], ['Priority', o.priority], ['Status', PO_STATUS[o.status][1]], ['Instructions', o.notes || ''], [], ['Material', 'Pack', 'Ordered (packs)', 'Produced (packs)']]
     .concat((o.items || []).map(i => [i.name, i.pkg, i.ordered, ['in_production', 'completed'].includes(o.status) ? (Number(i.produced) || 0) : '']))
     .concat(poPicks(o).length ? [[], ['PICK FROM WAREHOUSE', 'Pack', 'Qty', 'Picked']].concat(poPicks(o).map(k => [k.name, k.pkg, k.qty, (k.done || o.status === 'completed') ? 'yes' : ''])) : []);
   await saveCsv(`${o.ref}.csv`, rows);
@@ -4444,9 +4447,9 @@ async function poDownload(id) {
 function toolProductionOrders(a) {
   chatStatus('Reading production orders…');
   const status = String(a.status || ''), proj = String(a.project || '');
-  const rows = Object.values(productionOrders).filter(o => (!status || o.status === status) && (!proj || chatMatch(o.projectName, proj)))
+  const rows = Object.values(productionOrders).filter(o => (!status || o.status === status) && (!proj || chatMatch(poSoName(o), proj)))
     .sort((x, y) => (y.issuedAt || '').localeCompare(x.issuedAt || '')).slice(0, 50)
-    .map(o => ({ ref: o.ref, project: o.projectName, phase: o.phaseName || null, status: o.status, priority: o.priority, due: o.dueDate || null, overdue: !!poOverdue(o), stage: o.status === 'in_production' ? poStageLabel(o.stage) : null, produced_so_far: poProducedTotal(o), total_packs: poPacks(o), est_minutes: poIsOpen(o) ? Math.round((prodSchedule()[o.id] || {}).minutes || 0) : null, est_done: poIsOpen(o) && prodSchedule()[o.id] ? prodSchedule()[o.id].end.toISOString() : null, last_update: o.updatedAt ? `${o.updatedAt.slice(0, 16).replace('T', ' ')} by ${o.updatedBy || ''}` : null, recent_log: (o.log || []).slice(-5).map(e => `${fmtTime(e.at)} ${e.by}: ${poLogText(e)}`), issued: (o.issuedAt || '').slice(0, 10), items: (o.items || []).map(i => `${i.name} (${i.pkg}) ordered ${i.ordered}${o.status === 'completed' ? ' produced ' + i.produced : ''}`).join('; ') }));
+    .map(o => ({ ref: o.ref, project: poSoName(o), phase: o.phaseName || null, status: o.status, priority: o.priority, due: o.dueDate || null, overdue: !!poOverdue(o), stage: o.status === 'in_production' ? poStageLabel(o.stage) : null, produced_so_far: poProducedTotal(o), total_packs: poPacks(o), est_minutes: poIsOpen(o) ? Math.round((prodSchedule()[o.id] || {}).minutes || 0) : null, est_done: poIsOpen(o) && prodSchedule()[o.id] ? prodSchedule()[o.id].end.toISOString() : null, last_update: o.updatedAt ? `${o.updatedAt.slice(0, 16).replace('T', ' ')} by ${o.updatedBy || ''}` : null, recent_log: (o.log || []).slice(-5).map(e => `${fmtTime(e.at)} ${e.by}: ${poLogText(e)}`), issued: (o.issuedAt || '').slice(0, 10), items: (o.items || []).map(i => `${i.name} (${i.pkg}) ordered ${i.ordered}${o.status === 'completed' ? ' produced ' + i.produced : ''}`).join('; ') }));
   return { count: rows.length, production_orders: rows };
 }
 
@@ -4483,7 +4486,7 @@ function renderTimeline() {
   let rows = '';
   prjs.forEach(p => {
     const created = new Date(p.createdAt || Date.now());
-    rows += `<div class="gantt-row" style="background:var(--surface-alt)"><div class="gantt-label"><strong style="cursor:pointer" onclick="navigate('project-detail','${p.id}')">${p.name}</strong></div><div class="gantt-bars" style="width:${chartW}px">${p.deadline?`<div style="position:absolute;left:${daysDiff(new Date(p.deadline),earliest)*dayW}px;top:0;bottom:0;width:2px;background:var(--red);opacity:.4" title="Deadline ${fmtDate(p.deadline)}"></div>`:''}</div></div>`;
+    rows += `<div class="gantt-row" style="background:var(--surface-alt)"><div class="gantt-label"><strong style="cursor:pointer" onclick="navigate('project-detail','${p.id}')">${escAttr(soName(p))}</strong></div><div class="gantt-bars" style="width:${chartW}px">${p.deadline?`<div style="position:absolute;left:${daysDiff(new Date(p.deadline),earliest)*dayW}px;top:0;bottom:0;width:2px;background:var(--red);opacity:.4" title="Deadline ${fmtDate(p.deadline)}"></div>`:''}</div></div>`;
     const phases = p.phases || [];
     const phCount = phases.length;
     const projSpan = p.deadline ? daysDiff(new Date(p.deadline), created) : totalDays * 0.6;
@@ -4990,7 +4993,7 @@ function finishOfferCheck(decisions) {
   p.offerChecks = (p.offerChecks || []).concat([{ at: new Date().toISOString(), by: currentUser, doc: st.file ? st.file.name : '', type: st.docType, number: st.docNumber, differences: st.findings.length, decisions }]);
   p.updatedAt = new Date().toISOString();
   saveProjectDoc(p);
-  logActivity(`checked ${st.docType} ${st.docNumber || (st.file ? st.file.name : '')} against the calculation for "${p.name}" (${st.findings.length} differences)`);
+  logActivity(`checked ${st.docType} ${st.docNumber || (st.file ? st.file.name : '')} against the calculation for "${soName(p)}" (${st.findings.length} differences)`);
   if (st.file && assets && !(p.files || []).some(f => f.name === st.file.name)) uploadOfferDocs(p.id, [{ file: st.file, fileName: st.file.name, docType: st.docType }]);
   ocState = null;
   if (currentProject === p.id) renderProjectDetail();
@@ -5066,7 +5069,7 @@ function installmentStatus(i) {
 function commitPayment(p, msg) {
   p.updatedAt = new Date().toISOString();
   saveProjectDoc(p);
-  if (msg) logActivity(msg + ` — "${p.name}"`);
+  if (msg) logActivity(msg + ` — "${soName(p)}"`);
   renderPayments(p);
 }
 
@@ -5223,7 +5226,7 @@ function saveOfferMaterials(sysIdx) {
   p.systems[sysIdx].offerItems = readOfferRows($('omEdit'));
   p.updatedAt = new Date().toISOString();
   saveProjectDoc(p);
-  logActivity(`edited offer materials in "${p.name}"`);
+  logActivity(`edited offer materials in "${soName(p)}"`);
   closeModal();
   toast('Materials saved');
   renderProjectDetail();
@@ -5387,7 +5390,7 @@ function batchDeleteProjects() {
   const ids = [...document.querySelectorAll('.chk-proj:checked')].map(cb => cb.value);
   if (ids.length === 0) return;
   showWarning('Delete ' + ids.length + ' Sales Orders', 'Permanently delete ' + ids.length + ' selected sales orders? This cannot be undone.', () => {
-    ids.forEach(id => { const p = projects[id]; delete projects[id]; if (db) db.doc('projects/' + id).delete(); if (p) logActivity('deleted project "' + p.name + '"'); });
+    ids.forEach(id => { const p = projects[id]; delete projects[id]; if (db) db.doc('projects/' + id).delete(); if (p) logActivity('deleted project "' + soName(p) + '"'); });
     toast(ids.length + ' projects deleted');
     renderProjects();
   });
@@ -5578,7 +5581,7 @@ async function sendChat(preset) {
 function viewContext() {
   const page = document.querySelector('.page.active')?.id?.replace('page-', '') || 'dashboard';
   let ctx = `[Context: today is ${today()}; user is ${currentUser}; viewing the "${page}" page`;
-  if (page === 'project-detail' && projects[currentProject]) ctx += ` for project "${projects[currentProject].name}"`;
+  if (page === 'project-detail' && projects[currentProject]) ctx += ` for project "${soName(projects[currentProject])}"`;
   return ctx + ']';
 }
 
@@ -5688,7 +5691,7 @@ function toolSalesReport(a) {
       getAllMaterials(p.systems || []).forEach(m => {
         if (mat && !chatMatch(m.name, mat)) return;
         hit = true;
-        items.push({ name: m.name, pkg: m.pkg, units: m.totalUnits, date: (p.createdAt || '').slice(0, 10), project: p.name });
+        items.push({ name: m.name, pkg: m.pkg, units: m.totalUnits, date: (p.createdAt || '').slice(0, 10), project: soName(p) });
       });
       if (hit) n++;
     });
@@ -5747,7 +5750,7 @@ function toolListOrders(a) {
   const status = String(a.status || ''), since = chatDate(a.since), mat = String(a.material || '');
   const rows = Object.values(orders).filter(o => (!status || o.status === status) && (!since || (o.createdAt || '').slice(0, 10) >= since) && (!mat || (o.items || []).some(i => chatMatch(i.name, mat))))
     .sort((x, y) => (y.createdAt || '').localeCompare(x.createdAt || '')).slice(0, 50)
-    .map(o => ({ ref: o.ref, project: o.projectName || '—', status: o.status, created: (o.createdAt || '').slice(0, 10), expected: o.expectedDate || null, items: (o.items || []).map(i => `${i.name} (${i.pkg}) x${i.quantity}`).join('; ').slice(0, 300) }));
+    .map(o => ({ ref: o.ref, project: poSoName(o) || '—', status: o.status, created: (o.createdAt || '').slice(0, 10), expected: o.expectedDate || null, items: (o.items || []).map(i => `${i.name} (${i.pkg}) x${i.quantity}`).join('; ').slice(0, 300) }));
   return { count: rows.length, orders: rows };
 }
 
@@ -5795,7 +5798,7 @@ function chatDigest() {
     stock: toolStockLevels({}).stock,
     orders: toolListOrders({}).orders,
     deliveries: Object.values(deliveries).sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 120)
-      .map(d => ({ date: d.date, project: projects[d.projectId]?.name, items: (d.items || []).map(i => `${i.name} (${i.pkg}) x${i.quantity}`) }))
+      .map(d => ({ date: d.date, project: soName(projects[d.projectId]), items: (d.items || []).map(i => `${i.name} (${i.pkg}) x${i.quantity}`) }))
   };
 }
 
