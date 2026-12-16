@@ -116,6 +116,20 @@ nav li a.active{background:rgba(240,90,30,.15);color:var(--blue)}
 nav li a svg{width:20px;height:20px;flex-shrink:0;opacity:.7}
 nav li a.active svg{opacity:1}
 nav .nav-badge{margin-left:auto;background:var(--red);color:#fff;font-size:.7rem;font-weight:600;padding:2px 7px;border-radius:10px;min-width:18px;text-align:center}
+nav .nav-remind{padding:12px 8px 0}
+nav .nav-reminder{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--radius);font-size:.875rem;font-weight:600;color:var(--nav-active);background:rgba(240,90,30,.10);border:1px solid rgba(240,90,30,.45);transition:all .15s}
+nav .nav-reminder:hover{background:rgba(240,90,30,.22)}
+nav .nav-reminder svg{width:20px;height:20px;flex-shrink:0;color:#F05A1E}
+nav .nav-reminder.active{background:rgba(240,90,30,.28);border-color:#F05A1E}
+nav .nav-reminder.rem-due{background:#F05A1E;border-color:#F05A1E;color:#fff;box-shadow:0 2px 10px rgba(240,90,30,.45)}
+nav .nav-reminder.rem-due svg{color:#fff;opacity:1}
+nav .nav-reminder.rem-over{background:#C8202F;border-color:#C8202F;color:#fff;box-shadow:0 2px 10px rgba(200,32,47,.5)}
+nav .nav-reminder.rem-over svg{color:#fff;opacity:1}
+nav .nav-reminder.rem-due .nav-badge,nav .nav-reminder.rem-over .nav-badge{background:#fff;color:#7A1F26}
+@keyframes bellring{0%,100%{transform:rotate(0)}10%,30%{transform:rotate(14deg)}20%,40%{transform:rotate(-14deg)}50%{transform:rotate(0)}}
+nav .nav-reminder.rem-over svg{animation:bellring 1.6s ease-in-out 2}
+@media(prefers-reduced-motion:reduce){nav .nav-reminder.rem-over svg{animation:none}}
+nav li.nav-gap{height:1px;background:rgba(255,255,255,.1);margin:14px 12px}
 nav .nav-footer{padding:12px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:.75rem}
 nav .nav-footer .online{display:flex;align-items:center;gap:6px;margin-bottom:4px}
 nav .nav-footer .online .dot{width:7px;height:7px;background:var(--green);border-radius:50%}
@@ -299,7 +313,10 @@ tr:hover td{background:var(--surface-alt)}
   nav{width:64px}
   nav .logo-text,nav li a span,nav .nav-footer{display:none}
   nav .logo{padding:16px 14px;justify-content:center}
-  nav li a{justify-content:center;padding:10px}
+  nav li a,nav .nav-reminder{justify-content:center;padding:10px}
+  nav .nav-remind{position:relative;padding:10px 8px 0}
+  nav .nav-remind .nav-badge{top:2px;right:2px}
+  nav .nav-reminder span:not(.nav-badge){display:none}
   nav .nav-badge{position:absolute;top:4px;right:4px;margin:0}
   nav li{position:relative}
   main{margin-left:64px;padding:16px}
@@ -474,19 +491,15 @@ body.chat-open #chatPanel{transform:none;visibility:visible}
     <div class="logo-mark">CP</div>
     <div class="logo-text">Cement Plus<span>Daily</span></div>
   </div>
+  <div class="nav-remind"><a href="#reminders" class="nav-link nav-reminder rem-calm" data-page="reminders" id="reminderLink" title="Reminders">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+    <span>Reminders</span>
+    <span class="nav-badge" id="reminderBadge" hidden>0</span>
+  </a></div>
   <ul>
     <li><a href="#dashboard" class="nav-link active" data-page="dashboard">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
       <span>Dashboard</span>
-    </a></li>
-    <li><a href="#projects" class="nav-link" data-page="projects">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
-      <span>Sales Orders</span>
-    </a></li>
-    <li><a href="#production" class="nav-link" data-page="production">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M4 20V9l6 4V9l6 4V5h4v15"/></svg>
-      <span>Production</span>
-      <span class="nav-badge" id="prodBadge" hidden>0</span>
     </a></li>
     <li><a href="#stock" class="nav-link" data-page="stock">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 002 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0022 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
@@ -497,15 +510,20 @@ body.chat-open #chatPanel{transform:none;visibility:visible}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="15" y2="16"/></svg>
       <span>Material Orders</span>
     </a></li>
-    <li><a href="#reminders" class="nav-link" data-page="reminders">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-      <span>Reminders</span>
-      <span class="nav-badge" id="reminderBadge" hidden>0</span>
+    <li><a href="#projects" class="nav-link" data-page="projects">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
+      <span>Sales Orders</span>
     </a></li>
     <li><a href="#timeline" class="nav-link" data-page="timeline">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="16" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="4" cy="6" r="1.5" fill="currentColor"/><circle cx="4" cy="12" r="1.5" fill="currentColor"/><circle cx="4" cy="18" r="1.5" fill="currentColor"/></svg>
       <span>Timeline</span>
     </a></li>
+    <li><a href="#production" class="nav-link" data-page="production">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M4 20V9l6 4V9l6 4V5h4v15"/></svg>
+      <span>Production</span>
+      <span class="nav-badge" id="prodBadge" hidden>0</span>
+    </a></li>
+    <li class="nav-gap" aria-hidden="true"></li>
     <li><a href="#catalogue" class="nav-link" data-page="catalogue">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
       <span>Systems Catalogue</span>
@@ -1319,10 +1337,15 @@ function updateBadges() {
   if (lowStock > 0) { stockBadge.textContent = lowStock; stockBadge.hidden = false; }
   else stockBadge.hidden = true;
   updateProdBadge();
-  const dueReminders = Object.values(reminders).filter(r => !r.done && r.date && daysDiff(r.date, new Date()) <= 1).length;
-  const remBadge = $('reminderBadge');
-  if (dueReminders > 0) { remBadge.textContent = dueReminders; remBadge.hidden = false; }
-  else remBadge.hidden = true;
+  const n = new Date(), td = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+  const open = Object.values(reminders).filter(r => !r.done && r.date);
+  const overdue = open.filter(r => r.date < td).length, dueNow = open.filter(r => r.date <= td).length;
+  const remBadge = $('reminderBadge'), remLink = $('reminderLink');
+  if (dueNow > 0) { remBadge.textContent = dueNow; remBadge.hidden = false; } else remBadge.hidden = true;
+  remLink.classList.toggle('rem-over', overdue > 0);
+  remLink.classList.toggle('rem-due', dueNow > 0 && overdue === 0);
+  remLink.classList.toggle('rem-calm', dueNow === 0);
+  remLink.title = dueNow ? `${dueNow} reminder${dueNow === 1 ? '' : 's'} due today or overdue` : 'Reminders — nothing due';
 }
 
 // ========== PROJECTS ==========
@@ -4324,6 +4347,7 @@ function saveProdTimes() {
 
 // keep the estimates (remaining time, slots) fresh while the production views are open
 setInterval(() => {
+  try { updateBadges(); } catch (e) { /* the next tick tries again */ }
   try {
     if ($('modalOverlay').classList.contains('open')) return;
     const act = document.querySelector('.page.active')?.id;
@@ -6072,6 +6096,7 @@ async function init() {
     db.collection('reminders').onSnapshot(snap => {
       snap.docs.forEach(doc => { if (doc.exists) reminders[doc.id] = thaw(doc.data()); });
       snap.docChanges().forEach(ch => { if (ch.type === 'removed') delete reminders[ch.doc.id]; });
+      updateBadges();
       renderCurrentPage();
     });
     // Subscribe to production orders
